@@ -1,0 +1,6 @@
+{
+  "name": "Apex Drive 3D",
+  "description": "Realistic 3D open-world manual transmission car driving simulator built for mobile touchscreens and desktop.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
