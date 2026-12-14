@@ -694,7 +694,7 @@ export class SimulatorCore {
 
   public getRadarState(): RadarState {
     if (!this.physics || !this.worldCtrl) {
-      return { carX: 0, carZ: -20, carYawRad: 0, traffic: [] };
+      return { carX: -117.3, carZ: 25.8, carYawRad: 0, traffic: [] };
     }
     const pos = this.physics.chassisBody.translation();
     const rot = this.physics.chassisBody.rotation();
@@ -887,15 +887,14 @@ export class SimulatorCore {
         this.signalBlinkOn = false;
       }
 
-      // Update traffic & animated intersection traffic lights
-      this.worldCtrl.updateTraffic(rawDt, this.settings.trafficEnabled);
-      this.worldCtrl.updateTrafficLights(rawDt);
-
-      // Sync Car Visual Rig from Physics
+      // Sync Car Position & Update Traffic + Intersection Lights
       const pos = this.physics.chassisBody.translation();
       const rot = this.physics.chassisBody.rotation();
       _vCarPos.set(pos.x, pos.y, pos.z);
       _qCarRot.set(rot.x, rot.y, rot.z, rot.w);
+
+      this.worldCtrl.updateTrafficLights(rawDt);
+      this.worldCtrl.updateTraffic(rawDt, this.settings.trafficEnabled, _vCarPos);
 
       this.carRig.root.position.copy(_vCarPos);
       this.carRig.root.quaternion.copy(_qCarRot);

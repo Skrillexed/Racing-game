@@ -81,7 +81,7 @@ export class VehiclePhysicsEngine {
   private wheelSpinAngles = [0, 0, 0, 0];
   private prevSuspensionLengths = [SUSPENSION_REST, SUSPENSION_REST, SUSPENSION_REST, SUSPENSION_REST];
   private absPhase = 0;
-  private spawnPos = { x: 0, y: 1.05, z: -20 };
+  private spawnPos = { x: -117.3, y: 0.95, z: 25.8 };
   private spawnYaw = 0;
 
   public readonly wheelStates: WheelTelemetry[] = Array.from({ length: 4 }, () => ({
@@ -100,7 +100,7 @@ export class VehiclePhysicsEngine {
 
     this.buildTerrainCollider();
 
-    // Create Chassis RigidBody at downtown main avenue facing +Z
+    // Create Chassis RigidBody parked inside West Parking Complex stall facing +Z
     const startH = getTerrainHeight(this.spawnPos.x, this.spawnPos.z);
     this.spawnPos.y = startH + 0.95;
 
@@ -285,7 +285,7 @@ export class VehiclePhysicsEngine {
     this.smoothedBrake = 0;
     this.prevLocalVelX = 0;
     this.prevLocalVelZ = 0;
-    this.drivetrain.gear = 'N';
+    this.drivetrain.gear = this.drivetrain.engineRunning ? 'N' : 'P';
     this.surfaceType = getSurfaceTypeAt(rx, rz);
   }
 

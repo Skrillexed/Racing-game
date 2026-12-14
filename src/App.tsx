@@ -293,8 +293,8 @@ export default function App() {
   const getRadarState = useCallback((): RadarState => {
     return (
       simRef.current?.getRadarState() ?? {
-        carX: 0,
-        carZ: -20,
+        carX: -117.3,
+        carZ: 25.8,
         carYawRad: 0,
         traffic: [],
       }

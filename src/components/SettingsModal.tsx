@@ -417,7 +417,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }}
             className="min-h-[42px] rounded-xl bg-slate-800 border border-white/15 text-xs font-semibold text-white"
           >
-            Reset Vehicle to Road
+            Reset Vehicle to Parking
           </button>
           <button
             type="button"
