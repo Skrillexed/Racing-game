@@ -56,11 +56,22 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 /**
- * Signed distance to the rounded-square outer highway centerline (radius ~220m).
+ * Exact point on the outer rounded-square highway centerline for parametric angle `a` (radians).
+ */
+export function sampleHighwayCenterlinePoint(a: number, offset = 0): [number, number] {
+  const ca = Math.cos(a);
+  const sa = Math.sin(a);
+  const p = 4.2;
+  const r =
+    (222 + offset) / Math.pow(Math.pow(Math.abs(ca), p) + Math.pow(Math.abs(sa), p), 1 / p);
+  return [ca * r, sa * r];
+}
+
+/**
+ * Signed distance to the rounded-square outer highway centerline (radius ~222m).
  */
 export function distanceToHighwayCenterline(x: number, z: number): number {
-  // Superellipse / rounded box around 220m
-  const halfExtent = 220;
+  const halfExtent = 222;
   const cornerR = 85;
   const qx = Math.max(Math.abs(x) - (halfExtent - cornerR), 0);
   const qz = Math.max(Math.abs(z) - (halfExtent - cornerR), 0);
@@ -70,23 +81,79 @@ export function distanceToHighwayCenterline(x: number, z: number): number {
 }
 
 /**
- * Distance to the winding countryside gravel trail (West/North-West sector).
+ * Countryside Gravel Trail Loop (NW sector): exits Outer Highway at West side and loops back onto North/South highway.
  */
-export function distanceToGravelTrail(x: number, z: number): number {
-  // Trail runs from (-220, -30) -> (-340, -140) -> (-310, -290) -> (-180, -330)
-  if (x > -205 || z > 10) return 999;
-  const targetZ = -30 + ((x + 220) / -130) * -230 + Math.sin((x + 220) * 0.03) * 35;
-  return Math.abs(z - targetZ);
+export const GRAVEL_TRAIL_POINTS: [number, number][] = (() => {
+  const start = sampleHighwayCenterlinePoint(Math.PI + 0.16, 4.5); // ~(-226.5, -36)
+  const end = sampleHighwayCenterlinePoint(Math.PI * 1.5 - 0.34, 4.5); // ~(-79, -226)
+  return [
+    start,
+    [-255, -62],
+    [-295, -110],
+    [-316, -168],
+    [-306, -234],
+    [-274, -282],
+    [-222, -304],
+    [-162, -298],
+    [-116, -268],
+    end,
+  ];
+})();
+
+/**
+ * Mountain Dirt Hill-Climb Loop (SE/NE sector): exits Outer Highway at East side and loops back onto highway.
+ */
+export const DIRT_TRAIL_POINTS: [number, number][] = (() => {
+  const start = sampleHighwayCenterlinePoint(0.16, 4.5); // ~(226.5, 36)
+  const end = sampleHighwayCenterlinePoint(Math.PI * 0.5 - 0.34, 4.5); // ~(79, 226)
+  return [
+    start,
+    [256, 65],
+    [298, 118],
+    [320, 178],
+    [308, 240],
+    [270, 286],
+    [216, 304],
+    [156, 294],
+    [114, 264],
+    end,
+  ];
+})();
+
+function distanceToPolyline(x: number, z: number, pts: [number, number][]): number {
+  let minDistSq = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [ax, az] = pts[i];
+    const [bx, bz] = pts[i + 1];
+    const vx = bx - ax;
+    const vz = bz - az;
+    const lenSq = vx * vx + vz * vz;
+    let t = lenSq > 0 ? ((x - ax) * vx + (z - az) * vz) / lenSq : 0;
+    t = Math.max(0, Math.min(1, t));
+    const px = ax + t * vx;
+    const pz = az + t * vz;
+    const dx = x - px;
+    const dz = z - pz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < minDistSq) minDistSq = dSq;
+  }
+  return Math.sqrt(minDistSq);
 }
 
 /**
- * Distance to the mountain dirt hill-climb trail (East/North-East sector).
+ * Distance to the winding countryside gravel trail loop (NW sector).
+ */
+export function distanceToGravelTrail(x: number, z: number): number {
+  if (x > -65 || z > -20) return 999;
+  return distanceToPolyline(x, z, GRAVEL_TRAIL_POINTS);
+}
+
+/**
+ * Distance to the mountain dirt hill-climb trail loop (SE/NE sector).
  */
 export function distanceToDirtTrail(x: number, z: number): number {
-  // Trail runs from (220, 20) -> (345, 110) -> (320, 260) -> (180, 320)
-  if (x < 205 || z < -10) return 999;
-  const targetZ = 20 + ((x - 220) / 130) * 210 + Math.cos((x - 220) * 0.025) * 32;
-  return Math.abs(z - targetZ);
+  if (x < 65 || z < 20) return 999;
+  return distanceToPolyline(x, z, DIRT_TRAIL_POINTS);
 }
 
 /**
@@ -98,7 +165,7 @@ export function getTerrainHeight(x: number, z: number): number {
   const maxAbs = Math.max(Math.abs(x), Math.abs(z));
   const radial = Math.hypot(x, z);
 
-  // Flat urban plateau for city, parking lot, wet skidpad, and residential zone
+  // Flat urban plateau for city, parking lot, wet skidpad, gas station, and residential zone
   const urbanFade = smoothstep(155, 215, maxAbs);
 
   // Gentle rolling hills in mid-band (includes highway undulation)
@@ -107,7 +174,7 @@ export function getTerrainHeight(x: number, z: number): number {
     Math.sin((x + z) * 0.009) * 3.4 +
     Math.cos(x * 0.022 - z * 0.016) * 2.1;
 
-  // Higher mountain climb in NE & NW countryside corners
+  // Higher mountain climb in outer countryside corners
   const outerFactor = smoothstep(235, 360, radial);
   const mountainHills =
     (Math.sin(x * 0.018 + 0.6) * Math.sin(z * 0.017) * 0.5 + 0.5) * 14.0 * outerFactor;
@@ -115,7 +182,7 @@ export function getTerrainHeight(x: number, z: number): number {
   // Natural perimeter mountain wall beyond 370m
   const rim = smoothstep(370, 445, maxAbs) * 28.0;
 
-  // Keep gravel & dirt trails smooth and graded (flatten local ripples on trails)
+  // Keep highway & trail corridors smooth and graded
   const dHighway = distanceToHighwayCenterline(x, z);
   const highwaySmooth = 1 - 0.35 * (1 - smoothstep(6, 18, dHighway));
 
@@ -131,39 +198,47 @@ export function getSurfaceTypeAt(x: number, z: number): SurfaceType {
     return 'wet_asphalt';
   }
 
-  // 2. Dry Asphalt Parking Lot (West Complex)
-  if (x >= -136 && x <= -72 && z >= 16 && z <= 108) {
+  // 2. Dry Asphalt Parking Lot & Gas Station Forecourt (West Complex) + Connectors to x=-60 and x=-142
+  if (x >= -137 && x <= -64 && z >= 16 && z <= 108) {
+    return 'asphalt';
+  }
+  if (
+    ((x >= -146 && x <= -135) || (x >= -74 && x <= -58)) &&
+    ((z >= 28 && z <= 44) || (z >= 76 && z <= 92))
+  ) {
     return 'asphalt';
   }
 
-  // 3. City Downtown Grid Streets (x = -60, 0, 60; z = -60, 0, 60) within [-130..130]
-  const inCityBounds = Math.abs(x) <= 132 && Math.abs(z) <= 132;
+  // 3. City Downtown Grid Streets (x = -60, 0, 60; z = -60, 0, 60) + City Ring Boulevard (x = ±142, z = ±142)
+  const inCityBounds = Math.abs(x) <= 148 && Math.abs(z) <= 148;
   if (inCityBounds) {
     const roadHalfW = 5.6;
     if (
       Math.abs(x) <= roadHalfW ||
       Math.abs(x - 60) <= roadHalfW ||
       Math.abs(x + 60) <= roadHalfW ||
+      Math.abs(x - 142) <= roadHalfW ||
+      Math.abs(x + 142) <= roadHalfW ||
       Math.abs(z) <= roadHalfW ||
       Math.abs(z - 60) <= roadHalfW ||
-      Math.abs(z + 60) <= roadHalfW
+      Math.abs(z + 60) <= roadHalfW ||
+      Math.abs(z - 142) <= roadHalfW ||
+      Math.abs(z + 142) <= roadHalfW
     ) {
       return 'asphalt';
     }
   }
 
-  // 4. Main Arterial Connectors out to Highway (along x=0 and z=0 up to ±228m)
+  // 4. Main Arterial Connectors out to Outer Highway (along x=0 and z=0 up to ±228m)
   if ((Math.abs(x) <= 6.2 && Math.abs(z) <= 228) || (Math.abs(z) <= 6.2 && Math.abs(x) <= 228)) {
     return 'asphalt';
   }
 
-  // 5. Residential Loop (South-East quadrant: x in [72..145], z in [-145..-72])
-  if (x >= 70 && x <= 148 && z >= -148 && z <= -70) {
-    const onLoopX = Math.abs(x - 108) <= 4.5 && z >= -136 && z <= -82;
-    const onLoopZ = Math.abs(z + 108) <= 4.5 && x >= 74 && x <= 140;
-    const onOuterRingX = (Math.abs(x - 138) <= 4.5 || Math.abs(x - 76) <= 4.5) && z >= -138 && z <= -76;
-    const onOuterRingZ = (Math.abs(z + 138) <= 4.5 || Math.abs(z + 76) <= 4.5) && x >= 76 && x <= 138;
-    if (onLoopX || onLoopZ || onOuterRingX || onOuterRingZ) {
+  // 5. Residential Loop (SE quadrant: connects directly to x=60, x=142, z=-60, z=-142)
+  if (x >= 58 && x <= 146 && z >= -146 && z <= -58) {
+    const onResX = Math.abs(x - 108) <= 4.5 || Math.abs(x - 76) <= 4.5;
+    const onResZ = Math.abs(z + 108) <= 4.5 || Math.abs(z + 76) <= 4.5;
+    if (onResX || onResZ) {
       return 'asphalt';
     }
   }
@@ -173,12 +248,12 @@ export function getSurfaceTypeAt(x: number, z: number): SurfaceType {
     return 'asphalt';
   }
 
-  // 7. Countryside Gravel Trail (NW)
+  // 7. Countryside Gravel Trail Loop (NW)
   if (distanceToGravelTrail(x, z) <= 5.5 && Math.hypot(x, z) < 385) {
     return 'gravel';
   }
 
-  // 8. Mountain Dirt Hill Climb (SE)
+  // 8. Mountain Dirt Hill-Climb Loop (SE/NE)
   if (distanceToDirtTrail(x, z) <= 5.5 && Math.hypot(x, z) < 385) {
     return 'dirt';
   }

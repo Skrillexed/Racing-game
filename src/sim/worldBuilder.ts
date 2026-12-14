@@ -6,23 +6,30 @@ import {
   createBuildingFacadeTexture,
   createCrosswalkTexture,
   createDirtTexture,
+  createFuelPumpFaceTexture,
+  createGasCanopySignTexture,
   createGrassTexture,
   createGravelTexture,
   createGrilleTexture,
   createLicensePlateTexture,
+  createPricePylonTexture,
   createRoadTexture,
   createSignTexture,
+  createStorefrontTexture,
   createSurfaceNormalMap,
   createTireTreadTexture,
   createWetRoughnessMap,
 } from './proceduralTextures';
 import {
+  DIRT_TRAIL_POINTS,
   distanceToDirtTrail,
   distanceToGravelTrail,
   distanceToHighwayCenterline,
   getSurfaceTypeAt,
   getTerrainHeight,
+  GRAVEL_TRAIL_POINTS,
   HALF_WORLD,
+  sampleHighwayCenterlinePoint,
   TERRAIN_SEGMENTS,
   WORLD_SIZE,
 } from './terrain';
@@ -46,6 +53,7 @@ export interface WorldController {
   trafficCars: TrafficCar[];
   updateDayNight: (hours: number, carPos: THREE.Vector3) => void;
   updateTraffic: (dt: number, enabled: boolean) => void;
+  updateTrafficLights: (dt: number) => void;
   dispose: () => void;
 }
 
@@ -130,14 +138,14 @@ export function buildOpenWorld(
     return item;
   };
 
-  // 1. Lighting Rig (Sun + Hemisphere + Subtle Ambient)
-  const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x3f6212, 0.85);
+  // 1. Balanced Outdoor Lighting Rig (Warm Sun + Cool Sky Hemisphere + Subtle Fill)
+  const hemiLight = new THREE.HemisphereLight(0x7db7f5, 0x2f3b26, 0.58);
   scene.add(hemiLight);
 
-  const ambientLight = new THREE.AmbientLight(0xdbeafe, 0.24);
+  const ambientLight = new THREE.AmbientLight(0xcbd5e1, 0.14);
   scene.add(ambientLight);
 
-  const sunLight = new THREE.DirectionalLight(0xfff7ed, 1.95);
+  const sunLight = new THREE.DirectionalLight(0xfff3e0, 1.45);
   sunLight.position.set(60, 95, 45);
   sunLight.castShadow = !isSoftwareGl;
   sunLight.shadow.mapSize.width = 2048;
@@ -156,12 +164,12 @@ export function buildOpenWorld(
 
   // Atmospheric Sky Dome Shader
   const skyUniforms = {
-    uZenithColor: { value: new THREE.Color(0x1d4ed8) },
-    uHorizonColor: { value: new THREE.Color(0x93c5fd) },
+    uZenithColor: { value: new THREE.Color(0x1e40af) },
+    uHorizonColor: { value: new THREE.Color(0x7cb3ea) },
     uSunDir: { value: new THREE.Vector3(0.5, 0.7, 0.3).normalize() },
-    uSunColor: { value: new THREE.Color(0xfffbeb) },
-    uSunGlow: { value: 1.0 },
-    uCloudAlpha: { value: 0.75 },
+    uSunColor: { value: new THREE.Color(0xfff3e0) },
+    uSunGlow: { value: 0.78 },
+    uCloudAlpha: { value: 0.68 },
     uTime: { value: 0 },
   };
   const skyDomeGeo = track(new THREE.SphereGeometry(520, 28, 18));
@@ -225,11 +233,11 @@ export function buildOpenWorld(
   const indices = new Uint32Array(segs * segs * 6);
 
   const cGrass = new THREE.Color(0x3a5f32);
-  const cRock = new THREE.Color(0x64748b);
+  const cRock = new THREE.Color(0x525d6d);
   const cAsphalt = new THREE.Color(0x282b32);
   const cWet = new THREE.Color(0x141920);
-  const cGravel = new THREE.Color(0x7c766d);
-  const cDirt = new THREE.Color(0x694a30);
+  const cGravel = new THREE.Color(0x6b655d);
+  const cDirt = new THREE.Color(0x61442c);
 
   let pIdx = 0;
   let uIdx = 0;
@@ -329,10 +337,10 @@ export function buildOpenWorld(
       normalMap: plainAsphaltNormal,
       normalScale: new THREE.Vector2(0.28, 0.28),
       roughnessMap: wetRoughnessMap,
-      roughness: 0.32,
-      metalness: 0.18,
-      clearcoat: 0.95,
-      clearcoatRoughness: 0.06,
+      roughness: 0.38,
+      metalness: 0.1,
+      clearcoat: 0.64,
+      clearcoatRoughness: 0.1,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
@@ -352,8 +360,8 @@ export function buildOpenWorld(
         map: tex,
         normalMap: norm,
         normalScale: new THREE.Vector2(0.38, 0.38),
-        roughness: 0.68,
-        metalness: 0.06,
+        roughness: 0.72,
+        metalness: 0.05,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
@@ -367,21 +375,28 @@ export function buildOpenWorld(
     scene.add(mesh);
   };
 
-  addFlatRoadStrip(0, 0, 11.4, 310, 0, 26);
-  addFlatRoadStrip(0, 0, 11.4, 310, Math.PI / 2, 26);
-  addFlatRoadStrip(-60, 0, 10.6, 260, 0, 22);
-  addFlatRoadStrip(60, 0, 10.6, 260, 0, 22);
-  addFlatRoadStrip(0, -60, 10.6, 260, Math.PI / 2, 22);
-  addFlatRoadStrip(0, 60, 10.6, 260, Math.PI / 2, 22);
+  // Main Center Arterials & Inner Downtown Grid Streets (all connecting cleanly to City Ring ±142m)
+  addFlatRoadStrip(0, 0, 11.4, 304, 0, 26);
+  addFlatRoadStrip(0, 0, 11.4, 304, Math.PI / 2, 26);
+  addFlatRoadStrip(-60, 0, 10.6, 294, 0, 25);
+  addFlatRoadStrip(60, 0, 10.6, 294, 0, 25);
+  addFlatRoadStrip(0, -60, 10.6, 294, Math.PI / 2, 25);
+  addFlatRoadStrip(0, 60, 10.6, 294, Math.PI / 2, 25);
+
+  // City Perimeter Ring Boulevard (±142m) linking all grid avenues, West Complex & SE Residential together
+  addFlatRoadStrip(-142, 0, 10.6, 296, 0, 25);
+  addFlatRoadStrip(142, 0, 10.6, 296, 0, 25);
+  addFlatRoadStrip(0, -142, 10.6, 296, Math.PI / 2, 25);
+  addFlatRoadStrip(0, 142, 10.6, 296, Math.PI / 2, 25);
 
   // Intersection Asphalt Patches + Zebra Crosswalks
-  const interGeo = track(new THREE.PlaneGeometry(11.6, 11.6));
+  const interGeo = track(new THREE.PlaneGeometry(12.2, 12.2));
   const crosswalkTex = track(createCrosswalkTexture(maxAnisotropy));
   const crosswalkMat = track(
     new THREE.MeshStandardMaterial({
       map: crosswalkTex,
       transparent: true,
-      roughness: 0.6,
+      roughness: 0.72,
       polygonOffset: true,
       polygonOffsetFactor: -3,
       polygonOffsetUnits: -3,
@@ -389,44 +404,82 @@ export function buildOpenWorld(
   );
   const crosswalkGeo = track(new THREE.PlaneGeometry(8.6, 2.4));
 
-  for (const ix of [-60, 0, 60]) {
-    for (const iz of [-60, 0, 60]) {
+  for (const ix of [-142, -60, 0, 60, 142]) {
+    for (const iz of [-142, -60, 0, 60, 142]) {
       const patch = new THREE.Mesh(interGeo, asphaltPlainMat);
       patch.rotation.x = -Math.PI / 2;
       patch.position.set(ix, 0.036, iz);
       patch.receiveShadow = true;
       scene.add(patch);
 
-      for (const [ox, oz, rz] of [
-        [0, 6.8, 0],
-        [0, -6.8, 0],
-        [6.8, 0, Math.PI / 2],
-        [-6.8, 0, Math.PI / 2],
-      ]) {
-        const cw = new THREE.Mesh(crosswalkGeo, crosswalkMat);
-        cw.rotation.x = -Math.PI / 2;
-        cw.rotation.z = rz;
-        cw.position.set(ix + ox, 0.042, iz + oz);
-        cw.receiveShadow = true;
-        scene.add(cw);
+      const isDowntown = Math.abs(ix) <= 60 && Math.abs(iz) <= 60;
+      const isMainRingCross =
+        (ix === 0 && Math.abs(iz) === 142) || (iz === 0 && Math.abs(ix) === 142);
+
+      if (isDowntown || isMainRingCross) {
+        for (const [ox, oz, rz] of [
+          [0, 6.8, 0],
+          [0, -6.8, 0],
+          [6.8, 0, Math.PI / 2],
+          [-6.8, 0, Math.PI / 2],
+        ]) {
+          const cw = new THREE.Mesh(crosswalkGeo, crosswalkMat);
+          cw.rotation.x = -Math.PI / 2;
+          cw.rotation.z = rz;
+          cw.position.set(ix + ox, 0.042, iz + oz);
+          cw.receiveShadow = true;
+          scene.add(cw);
+        }
       }
     }
   }
 
-  // Residential Asphalt Loop (SE quadrant)
-  addFlatRoadStrip(108, -108, 8.6, 68, 0, 8);
-  addFlatRoadStrip(108, -108, 8.6, 68, Math.PI / 2, 8);
-  addFlatRoadStrip(138, -107, 8.6, 68, 0, 8);
-  addFlatRoadStrip(76, -107, 8.6, 68, 0, 8);
-  addFlatRoadStrip(107, -138, 8.6, 68, Math.PI / 2, 8);
-  addFlatRoadStrip(107, -76, 8.6, 68, Math.PI / 2, 8);
+  // Residential Suburban Streets (SE quadrant — both ends connect flush to x=60/142 & z=-60/-142)
+  addFlatRoadStrip(108, -101, 8.6, 86, 0, 8);
+  addFlatRoadStrip(76, -101, 8.6, 86, 0, 8);
+  addFlatRoadStrip(101, -108, 8.6, 86, Math.PI / 2, 8);
+  addFlatRoadStrip(101, -76, 8.6, 86, Math.PI / 2, 8);
+  for (const [rx, rz] of [
+    [76, -60],
+    [108, -60],
+    [76, -142],
+    [108, -142],
+    [60, -76],
+    [60, -108],
+    [142, -76],
+    [142, -108],
+    [76, -76],
+    [108, -76],
+    [76, -108],
+    [108, -108],
+  ]) {
+    const rPatch = new THREE.Mesh(interGeo, asphaltPlainMat);
+    rPatch.rotation.x = -Math.PI / 2;
+    rPatch.position.set(rx, 0.036, rz);
+    rPatch.receiveShadow = true;
+    scene.add(rPatch);
+  }
 
-  // West Parking Lot + Wet Skidpad Zone
-  const parkingLot = new THREE.Mesh(track(new THREE.PlaneGeometry(64, 92)), asphaltPlainMat);
+  // West Parking Lot + Wet Skidpad Zone + Driveway Connectors to x=-60 and x=-142
+  const parkingLot = new THREE.Mesh(track(new THREE.PlaneGeometry(66, 92)), asphaltPlainMat);
   parkingLot.rotation.x = -Math.PI / 2;
-  parkingLot.position.set(-104, 0.025, 62);
+  parkingLot.position.set(-103, 0.025, 62);
   parkingLot.receiveShadow = true;
   scene.add(parkingLot);
+
+  const drivewayGeo = track(new THREE.PlaneGeometry(18, 13));
+  for (const [dx, dz] of [
+    [-67, 36],
+    [-67, 84],
+    [-139, 36],
+    [-139, 84],
+  ]) {
+    const dw = new THREE.Mesh(drivewayGeo, asphaltPlainMat);
+    dw.rotation.x = -Math.PI / 2;
+    dw.position.set(dx, 0.032, dz);
+    dw.receiveShadow = true;
+    scene.add(dw);
+  }
 
   const wetSkidpad = new THREE.Mesh(track(new THREE.PlaneGeometry(54, 42)), wetAsphaltMat);
   wetSkidpad.rotation.x = -Math.PI / 2;
@@ -434,13 +487,13 @@ export function buildOpenWorld(
   wetSkidpad.receiveShadow = true;
   scene.add(wetSkidpad);
 
-  // White Parking Bay Markings
-  const stripeMat = track(new THREE.MeshBasicMaterial({ color: 0xe2e8f0 }));
+  // White Parking Bay Markings (placed neatly North of Apex Mart, clear of gas station forecourt)
+  const stripeMat = track(new THREE.MeshBasicMaterial({ color: 0xcbd5e1 }));
   const bayGeo = track(new THREE.PlaneGeometry(0.18, 4.6));
-  for (let px = -128; px <= -80; px += 4.2) {
+  for (let px = -132; px <= -104; px += 4.2) {
     const bay = new THREE.Mesh(bayGeo, stripeMat);
     bay.rotation.x = -Math.PI / 2;
-    bay.position.set(px, 0.042, 30);
+    bay.position.set(px, 0.042, 55);
     scene.add(bay);
   }
 
@@ -538,8 +591,8 @@ export function buildOpenWorld(
   const connS: THREE.Vector2[] = [];
   const connE: THREE.Vector2[] = [];
   const connW: THREE.Vector2[] = [];
-  for (let s = 0; s <= 12; s++) {
-    const t = 148 + (s / 12) * 76;
+  for (let s = 0; s <= 14; s++) {
+    const t = 140 + (s / 14) * 84;
     connN.push(new THREE.Vector2(0, t));
     connS.push(new THREE.Vector2(0, -t));
     connE.push(new THREE.Vector2(t, 0));
@@ -550,12 +603,26 @@ export function buildOpenWorld(
   buildTerrainRoadStrip(connE, 11.4, hwMat, false);
   buildTerrainRoadStrip(connW, 11.4, hwMat, false);
 
-  const gravelPoints: THREE.Vector2[] = [];
-  for (let i = 0; i <= 26; i++) {
-    const x = -220 - (i / 26) * 130;
-    const z = -30 + ((x + 220) / -130) * -230 + Math.sin((x + 220) * 0.03) * 35;
-    gravelPoints.push(new THREE.Vector2(x, z));
+  // Flush asphalt junction aprons where arterial roads meet the Outer Highway
+  const hwApronGeo = track(new THREE.PlaneGeometry(14.5, 14.5));
+  for (const [ax, az] of [
+    [0, 222],
+    [0, -222],
+    [222, 0],
+    [-222, 0],
+  ]) {
+    const ap = new THREE.Mesh(hwApronGeo, asphaltPlainMat);
+    ap.rotation.x = -Math.PI / 2;
+    ap.position.set(ax, getTerrainHeight(ax, az) + 0.062, az);
+    ap.receiveShadow = true;
+    scene.add(ap);
   }
+
+  // Countryside Gravel Loop (NW sector — leaves highway and reconnects cleanly back onto highway)
+  const gravelCurve = new THREE.SplineCurve(
+    GRAVEL_TRAIL_POINTS.map(([x, z]) => new THREE.Vector2(x, z))
+  );
+  const gravelPoints = gravelCurve.getPoints(54);
   const gravelTex = track(createGravelTexture(maxAnisotropy));
   const gravelMat = track(
     new THREE.MeshStandardMaterial({
@@ -568,14 +635,13 @@ export function buildOpenWorld(
       polygonOffsetUnits: -1,
     })
   );
-  buildTerrainRoadStrip(gravelPoints, 10.2, gravelMat, false);
+  buildTerrainRoadStrip(gravelPoints, 10.6, gravelMat, false);
 
-  const dirtPoints: THREE.Vector2[] = [];
-  for (let i = 0; i <= 26; i++) {
-    const x = 220 + (i / 26) * 130;
-    const z = 20 + ((x - 220) / 130) * 210 + Math.cos((x - 220) * 0.025) * 32;
-    dirtPoints.push(new THREE.Vector2(x, z));
-  }
+  // Mountain Dirt Hill-Climb Loop (SE/NE sector — leaves highway and reconnects cleanly back onto highway)
+  const dirtCurve = new THREE.SplineCurve(
+    DIRT_TRAIL_POINTS.map(([x, z]) => new THREE.Vector2(x, z))
+  );
+  const dirtPoints = dirtCurve.getPoints(54);
   const dirtTex = track(createDirtTexture(maxAnisotropy));
   const dirtMat = track(
     new THREE.MeshStandardMaterial({
@@ -588,7 +654,7 @@ export function buildOpenWorld(
       polygonOffsetUnits: -1,
     })
   );
-  buildTerrainRoadStrip(dirtPoints, 10.2, dirtMat, false);
+  buildTerrainRoadStrip(dirtPoints, 10.6, dirtMat, false);
 
   // 4. Sculpted Multi-Tier City Buildings, Storefront Podiums & Roof Details
   const facadeMats = [
@@ -716,57 +782,393 @@ export function buildOpenWorld(
   ];
   cityBlocks.forEach(([x, z, w, h, dLen, m]) => addBuilding(x, z, w, h, dLen, m));
 
-  // Service & Refuel Station Canopy on edge of West Complex (-78, 36)
-  const canopyMat = track(
-    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4, metalness: 0.2 })
-  );
-  const canopyTrimMat = track(
-    new THREE.MeshStandardMaterial({
-      color: 0x0284c7,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 0.45,
-      roughness: 0.3,
-    })
-  );
-  const pumpMat = track(new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45 }));
+  // Detailed Multi-Part Service & Refuel Station ("APEX FUEL & MART") at West Complex (-82, 36)
+  const stationGroup = new THREE.Group();
+  scene.add(stationGroup);
 
   const stationX = -82;
   const stationZ = 36;
-  const canopyRoof = new THREE.Mesh(track(new THREE.BoxGeometry(10.5, 0.55, 16)), canopyMat);
-  canopyRoof.position.set(stationX, 4.7, stationZ);
-  canopyRoof.castShadow = !isSoftwareGl;
-  scene.add(canopyRoof);
 
-  const canopyBand = new THREE.Mesh(track(new THREE.BoxGeometry(10.65, 0.22, 16.15)), canopyTrimMat);
-  canopyBand.position.set(stationX, 4.68, stationZ);
-  scene.add(canopyBand);
+  const concreteApronMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.88, metalness: 0.04 })
+  );
+  const canopyDeckMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xd8dee6, roughness: 0.55, metalness: 0.18 })
+  );
+  const canopySoffitMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.72, metalness: 0.25 })
+  );
+  const canopySignMat = track(
+    new THREE.MeshStandardMaterial({
+      map: track(createGasCanopySignTexture()),
+      emissive: 0x38bdf8,
+      emissiveMap: track(createGasCanopySignTexture()),
+      emissiveIntensity: 0.35,
+      roughness: 0.38,
+    })
+  );
+  const canopyLedMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      emissive: 0xe0f2fe,
+      emissiveIntensity: 1.35,
+    })
+  );
+  const safetyYellowMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.42, metalness: 0.2 })
+  );
+  const pumpBodyMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.38, metalness: 0.28 })
+  );
+  const pumpFaceMat = track(
+    new THREE.MeshStandardMaterial({
+      map: track(createFuelPumpFaceTexture()),
+      emissive: 0x38bdf8,
+      emissiveMap: track(createFuelPumpFaceTexture()),
+      emissiveIntensity: 0.22,
+      roughness: 0.32,
+    })
+  );
+  const hoseMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.82, metalness: 0.08 })
+  );
+  const stainlessMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.22, metalness: 0.85 })
+  );
 
-  for (const [px, pz] of [
-    [stationX - 3.6, stationZ - 4.5],
-    [stationX + 3.6, stationZ - 4.5],
-    [stationX - 3.6, stationZ + 4.5],
-    [stationX + 3.6, stationZ + 4.5],
-  ]) {
-    const colMesh = new THREE.Mesh(track(new THREE.CylinderGeometry(0.22, 0.24, 4.5, 10)), canopyMat);
-    colMesh.position.set(px, 2.25, pz);
-    colMesh.castShadow = !isSoftwareGl;
-    scene.add(colMesh);
-    physics.addStaticCylinderCollider(px, 2.25, pz, 2.25, 0.25);
+  // Concrete Forecourt Slab + Approach Apron Markings
+  const forecourt = new THREE.Mesh(
+    track(new THREE.BoxGeometry(27, 0.04, 28)),
+    concreteApronMat
+  );
+  forecourt.position.set(-85.5, 0.024, stationZ);
+  forecourt.receiveShadow = true;
+  stationGroup.add(forecourt);
+
+  // Yellow forecourt lane divider lines
+  const laneStripeGeo = track(new THREE.PlaneGeometry(8.5, 0.16));
+  for (const lz of [stationZ - 8.2, stationZ, stationZ + 8.2]) {
+    const ls = new THREE.Mesh(laneStripeGeo, safetyYellowMat);
+    ls.rotation.x = -Math.PI / 2;
+    ls.position.set(stationX, 0.048, lz);
+    stationGroup.add(ls);
   }
 
-  for (const pz of [stationZ - 2.6, stationZ + 2.6]) {
-    const island = new THREE.Mesh(track(new THREE.BoxGeometry(1.1, 1.35, 0.65)), pumpMat);
-    island.position.set(stationX, 0.68, pz);
-    island.castShadow = !isSoftwareGl;
-    scene.add(island);
-    physics.addStaticBoxCollider(stationX, 0.68, pz, 0.55, 0.68, 0.35);
+  // Architectural Canopy Roof (Stepped Fascia + Ribbed Dark Soffit + Signage Banners)
+  const canopyW = 11.6;
+  const canopyD = 18.4;
+  const canopySoffit = new THREE.Mesh(
+    track(new THREE.BoxGeometry(canopyW, 0.32, canopyD)),
+    canopySoffitMat
+  );
+  canopySoffit.position.set(stationX, 4.75, stationZ);
+  canopySoffit.castShadow = !isSoftwareGl;
+  stationGroup.add(canopySoffit);
+
+  const canopyUpper = new THREE.Mesh(
+    track(new THREE.BoxGeometry(canopyW + 0.35, 0.65, canopyD + 0.35)),
+    canopyDeckMat
+  );
+  canopyUpper.position.set(stationX, 5.18, stationZ);
+  canopyUpper.castShadow = !isSoftwareGl;
+  stationGroup.add(canopyUpper);
+
+  // Branded fascia banners on East, North, and South canopy edges
+  const signNSGeo = track(new THREE.PlaneGeometry(canopyW + 0.32, 0.62));
+  const signEWGeo = track(new THREE.PlaneGeometry(canopyD + 0.32, 0.62));
+
+  const fasciaEast = new THREE.Mesh(signEWGeo, canopySignMat);
+  fasciaEast.position.set(stationX + (canopyW + 0.36) * 0.5, 5.18, stationZ);
+  fasciaEast.rotation.y = Math.PI / 2;
+  stationGroup.add(fasciaEast);
+
+  const fasciaWest = new THREE.Mesh(signEWGeo, canopySignMat);
+  fasciaWest.position.set(stationX - (canopyW + 0.36) * 0.5, 5.18, stationZ);
+  fasciaWest.rotation.y = -Math.PI / 2;
+  stationGroup.add(fasciaWest);
+
+  const fasciaNorth = new THREE.Mesh(signNSGeo, canopySignMat);
+  fasciaNorth.position.set(stationX, 5.18, stationZ + (canopyD + 0.36) * 0.5);
+  stationGroup.add(fasciaNorth);
+
+  const fasciaSouth = new THREE.Mesh(signNSGeo, canopySignMat);
+  fasciaSouth.position.set(stationX, 5.18, stationZ - (canopyD + 0.36) * 0.5);
+  fasciaSouth.rotation.y = Math.PI;
+  stationGroup.add(fasciaSouth);
+
+  // 6 Recessed LED Canopy Soffit Light Panels
+  const ledPanelGeo = track(new THREE.PlaneGeometry(1.6, 1.0));
+  for (const lx of [stationX - 2.4, stationX + 2.4]) {
+    for (const lz of [stationZ - 5.2, stationZ, stationZ + 5.2]) {
+      const led = new THREE.Mesh(ledPanelGeo, canopyLedMat);
+      led.rotation.x = Math.PI / 2;
+      led.position.set(lx, 4.58, lz);
+      stationGroup.add(led);
+    }
+  }
+
+  // 4 Structural Columns with Concrete + Yellow Bumper Boots
+  for (const [px, pz] of [
+    [stationX - 3.6, stationZ - 6.8],
+    [stationX + 3.6, stationZ - 6.8],
+    [stationX - 3.6, stationZ + 6.8],
+    [stationX + 3.6, stationZ + 6.8],
+  ]) {
+    const boot = new THREE.Mesh(track(new THREE.CylinderGeometry(0.32, 0.36, 0.95, 12)), safetyYellowMat);
+    boot.position.set(px, 0.48, pz);
+    boot.castShadow = !isSoftwareGl;
+    stationGroup.add(boot);
+
+    const colMesh = new THREE.Mesh(track(new THREE.BoxGeometry(0.42, 4.65, 0.42)), canopyDeckMat);
+    colMesh.position.set(px, 2.38, pz);
+    colMesh.castShadow = !isSoftwareGl;
+    stationGroup.add(colMesh);
+    physics.addStaticCylinderCollider(px, 2.3, pz, 2.3, 0.35);
+  }
+
+  // Fuel Hose Curve shared across pumps
+  const hoseCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.44, 1.38, 0.16),
+    new THREE.Vector3(0.62, 1.05, 0.24),
+    new THREE.Vector3(0.58, 0.62, 0.18),
+    new THREE.Vector3(0.45, 0.95, 0.04),
+  ]);
+  const hoseGeo = track(new THREE.TubeGeometry(hoseCurve, 12, 0.028, 6, false));
+  const bollardGeo = track(new THREE.CylinderGeometry(0.09, 0.1, 0.95, 10));
+
+  // 2 Raised Pump Islands with Yellow Curbs, Safety Bollards & Dual Fuel Dispensers
+  for (const islandZ of [stationZ - 4.4, stationZ + 4.4]) {
+    const curbBase = new THREE.Mesh(
+      track(new THREE.BoxGeometry(2.1, 0.18, 4.8)),
+      concreteApronMat
+    );
+    curbBase.position.set(stationX, 0.11, islandZ);
+    curbBase.receiveShadow = true;
+    stationGroup.add(curbBase);
+
+    const curbRim = new THREE.Mesh(
+      track(new THREE.BoxGeometry(2.16, 0.08, 4.86)),
+      safetyYellowMat
+    );
+    curbRim.position.set(stationX, 0.08, islandZ);
+    stationGroup.add(curbRim);
+
+    // End crash bollards
+    for (const bz of [islandZ - 2.05, islandZ + 2.05]) {
+      for (const bx of [stationX - 0.72, stationX + 0.72]) {
+        const bol = new THREE.Mesh(bollardGeo, safetyYellowMat);
+        bol.position.set(bx, 0.65, bz);
+        bol.castShadow = !isSoftwareGl;
+        stationGroup.add(bol);
+      }
+    }
+
+    // 2 Detailed Fuel Dispensers per Island
+    for (const pz of [islandZ - 1.05, islandZ + 1.05]) {
+      const dispenser = new THREE.Group();
+      dispenser.position.set(stationX, 0.2, pz);
+
+      const lowerCab = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.86, 0.96, 0.56)),
+        stainlessMat
+      );
+      lowerCab.position.y = 0.48;
+      lowerCab.castShadow = !isSoftwareGl;
+      dispenser.add(lowerCab);
+
+      const framePillarL = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.1, 1.55, 0.52)),
+        pumpBodyMat
+      );
+      framePillarL.position.set(-0.42, 0.92, 0);
+      dispenser.add(framePillarL);
+
+      const framePillarR = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.1, 1.55, 0.52)),
+        pumpBodyMat
+      );
+      framePillarR.position.set(0.42, 0.92, 0);
+      dispenser.add(framePillarR);
+
+      const headUnit = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.84, 0.72, 0.48)),
+        podiumMat
+      );
+      headUnit.position.y = 1.32;
+      dispenser.add(headUnit);
+
+      const valance = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.96, 0.22, 0.56)),
+        pumpBodyMat
+      );
+      valance.position.y = 1.76;
+      dispenser.add(valance);
+
+      // Front & Back Digital LCD Faceplates
+      const faceGeo = track(new THREE.PlaneGeometry(0.68, 0.66));
+      for (const side of [-1, 1]) {
+        const face = new THREE.Mesh(faceGeo, pumpFaceMat);
+        face.position.set(0, 1.3, side * 0.246);
+        if (side < 0) face.rotation.y = Math.PI;
+        dispenser.add(face);
+      }
+
+      // Rubber fuel hoses & steel nozzles on both sides
+      for (const sx of [-1, 1]) {
+        const hose = new THREE.Mesh(hoseGeo, hoseMat);
+        hose.scale.x = sx;
+        dispenser.add(hose);
+
+        const nozzle = new THREE.Mesh(
+          track(new THREE.CylinderGeometry(0.025, 0.03, 0.18, 8)),
+          stainlessMat
+        );
+        nozzle.position.set(sx * 0.46, 1.0, 0.04);
+        nozzle.rotation.z = sx * 0.35;
+        dispenser.add(nozzle);
+      }
+
+      stationGroup.add(dispenser);
+    }
+
+    // Trash / Washer Service Bin in center of island
+    const bin = new THREE.Mesh(track(new THREE.BoxGeometry(0.5, 0.78, 0.42)), podiumMat);
+    bin.position.set(stationX, 0.59, islandZ);
+    stationGroup.add(bin);
+
+    physics.addStaticBoxCollider(stationX, 0.95, islandZ, 1.08, 0.95, 2.45);
+  }
+
+  // Convenience Store ("APEX MART") immediately West of Canopy (-95.5, 36)
+  const storeX = -95.5;
+  const storeZ = stationZ;
+  const storePlinth = new THREE.Mesh(
+    track(new THREE.BoxGeometry(8.8, 0.2, 16.8)),
+    concreteApronMat
+  );
+  storePlinth.position.set(storeX, 0.1, storeZ);
+  storePlinth.receiveShadow = true;
+  stationGroup.add(storePlinth);
+
+  const storeBody = new THREE.Mesh(
+    track(new THREE.BoxGeometry(8.0, 4.4, 16.0)),
+    podiumMat
+  );
+  storeBody.position.set(storeX, 2.35, storeZ);
+  storeBody.castShadow = !isSoftwareGl;
+  storeBody.receiveShadow = true;
+  stationGroup.add(storeBody);
+
+  const storeFrontMat = track(
+    new THREE.MeshStandardMaterial({
+      map: track(createStorefrontTexture()),
+      emissive: 0xfde68a,
+      emissiveMap: track(createStorefrontTexture()),
+      emissiveIntensity: 0.25,
+      roughness: 0.35,
+    })
+  );
+  const storeFront = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(15.6, 3.8)),
+    storeFrontMat
+  );
+  storeFront.position.set(storeX + 4.02, 2.25, storeZ);
+  storeFront.rotation.y = Math.PI / 2;
+  stationGroup.add(storeFront);
+
+  // Storefront Entrance Awning + Roof Parapet & HVAC Units
+  const storeAwning = new THREE.Mesh(
+    track(new THREE.BoxGeometry(2.1, 0.18, 15.8)),
+    canopySignMat
+  );
+  storeAwning.position.set(storeX + 4.95, 3.65, storeZ);
+  storeAwning.castShadow = !isSoftwareGl;
+  stationGroup.add(storeAwning);
+
+  const storeParapet = new THREE.Mesh(
+    track(new THREE.BoxGeometry(8.3, 0.45, 16.3)),
+    canopyDeckMat
+  );
+  storeParapet.position.set(storeX, 4.75, storeZ);
+  stationGroup.add(storeParapet);
+
+  for (const hz of [storeZ - 4.2, storeZ + 3.8]) {
+    const hvac = new THREE.Mesh(
+      track(new THREE.BoxGeometry(1.9, 0.85, 2.1)),
+      stainlessMat
+    );
+    hvac.position.set(storeX - 0.8, 5.15, hz);
+    stationGroup.add(hvac);
+  }
+
+  // Outdoor Ice Chest + Air/Water Service Kiosk outside store entrance
+  const iceChest = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.95, 1.1, 1.85)),
+    canopyDeckMat
+  );
+  iceChest.position.set(storeX + 4.45, 0.72, storeZ - 5.2);
+  stationGroup.add(iceChest);
+
+  const airKiosk = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.55, 1.35, 0.55)),
+    safetyYellowMat
+  );
+  airKiosk.position.set(storeX + 4.5, 0.84, storeZ + 5.6);
+  stationGroup.add(airKiosk);
+
+  physics.addStaticBoxCollider(storeX, 2.35, storeZ, 4.15, 2.35, 8.15);
+
+  // Tall Roadside Price Pylon Monument at (-69.5, 24.5)
+  const pylonX = -69.5;
+  const pylonZ = 24.5;
+  const pylonMat = track(
+    new THREE.MeshStandardMaterial({
+      map: track(createPricePylonTexture()),
+      emissive: 0x38bdf8,
+      emissiveMap: track(createPricePylonTexture()),
+      emissiveIntensity: 0.35,
+      roughness: 0.35,
+    })
+  );
+  for (const pzOff of [-0.68, 0.68]) {
+    const leg = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.11, 0.13, 6.4, 8)),
+      stainlessMat
+    );
+    leg.position.set(pylonX, 3.2, pylonZ + pzOff);
+    leg.castShadow = !isSoftwareGl;
+    stationGroup.add(leg);
+  }
+  const pylonBox = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.46, 3.6, 1.9)),
+    podiumMat
+  );
+  pylonBox.position.set(pylonX, 4.6, pylonZ);
+  pylonBox.castShadow = !isSoftwareGl;
+  stationGroup.add(pylonBox);
+
+  const pylonFaceGeo = track(new THREE.PlaneGeometry(1.75, 3.4));
+  for (const dir of [-1, 1]) {
+    const pf = new THREE.Mesh(pylonFaceGeo, pylonMat);
+    pf.position.set(pylonX + dir * 0.24, 4.6, pylonZ);
+    pf.rotation.y = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+    stationGroup.add(pf);
+  }
+  physics.addStaticBoxCollider(pylonX, 3.2, pylonZ, 0.35, 3.2, 1.0);
+
+  // Subtle warm Canopy Downlight for Dusk/Night
+  let stationCanopyLight: THREE.PointLight | null = null;
+  if (!isSoftwareGl) {
+    stationCanopyLight = new THREE.PointLight(0xfef3c7, 0, 26, 1.5);
+    stationCanopyLight.position.set(stationX, 4.3, stationZ);
+    scene.add(stationCanopyLight);
   }
 
   // Residential Suburban Houses (SE neighborhood)
   const houseWalls = [
-    track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.82 })),
-    track(new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.82 })),
-    track(new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.85 })),
+    track(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.88 })),
+    track(new THREE.MeshStandardMaterial({ color: 0xe7d9b4, roughness: 0.88 })),
+    track(new THREE.MeshStandardMaterial({ color: 0xb8b5b0, roughness: 0.9 })),
   ];
   const shingleMat = track(new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.9 }));
 
@@ -795,22 +1197,22 @@ export function buildOpenWorld(
     [124, -92, 1],
     [92, -124, 2],
     [124, -124, 0],
-    [154, -92, 1],
-    [154, -124, 2],
+    [158, -92, 1],
+    [158, -124, 2],
   ];
   houseLocations.forEach(([x, z, c]) => addHouse(x, z, c));
 
-  // Parking Lot Concrete Wheel Stops (collidable!)
-  const curbMat = track(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.9 }));
-  for (let px = -126; px <= -82; px += 8.4) {
+  // Parking Lot Concrete Wheel Stops (relocated to z=52.6, clear of gas station forecourt)
+  const curbMat = track(new THREE.MeshStandardMaterial({ color: 0x7c8594, roughness: 0.92 }));
+  for (let px = -130; px <= -106; px += 8.4) {
     const curb = new THREE.Mesh(track(new THREE.BoxGeometry(2.4, 0.22, 0.32)), curbMat);
-    curb.position.set(px, 0.11, 27.6);
+    curb.position.set(px, 0.11, 52.6);
     curb.castShadow = true;
     scene.add(curb);
-    physics.addStaticBoxCollider(px, 0.11, 27.6, 1.2, 0.11, 0.16);
+    physics.addStaticBoxCollider(px, 0.11, 52.6, 1.2, 0.11, 0.16);
   }
 
-  // 5. Traffic Signs, Central Traffic Signal Gantry & Streetlights
+  // 5. Traffic Signs, Animated 3-Aspect Traffic Lights across City Intersections & Streetlights
   const poleMat = track(
     new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.72, roughness: 0.32 })
   );
@@ -845,46 +1247,123 @@ export function buildOpenWorld(
   addTrafficSign(-72, 62, Math.PI / 2, 'wet');
   addTrafficSign(165, 195, -Math.PI / 4, 'curve');
 
-  // Central Downtown Traffic Light Poles at (0, 0) intersection
-  const signalGreenMat = track(
-    new THREE.MeshStandardMaterial({
-      color: 0x10b981,
-      emissive: 0x10b981,
-      emissiveIntensity: 2.2,
-    })
+  // Animated 3-Aspect Traffic Light Rig at all 9 Downtown + 4 Ring Arterial Intersections
+  const makeSignalMats = () => ({
+    red: track(new THREE.MeshStandardMaterial({ color: 0x450a0a, emissive: 0xef4444, emissiveIntensity: 0.08 })),
+    amber: track(new THREE.MeshStandardMaterial({ color: 0x451a03, emissive: 0xf59e0b, emissiveIntensity: 0.08 })),
+    green: track(new THREE.MeshStandardMaterial({ color: 0x052e16, emissive: 0x10b981, emissiveIntensity: 0.08 })),
+  });
+
+  // Two staggered phase groups so downtown corridors have realistic signal timing
+  const signalGroups = [
+    { ns: makeSignalMats(), ew: makeSignalMats() },
+    { ns: makeSignalMats(), ew: makeSignalMats() },
+  ];
+
+  const signalHousingMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.65, metalness: 0.35 })
   );
-  const signalRedMat = track(
-    new THREE.MeshStandardMaterial({
-      color: 0xef4444,
-      emissive: 0xef4444,
-      emissiveIntensity: 2.2,
-    })
+  const signalBackplateMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.5, metalness: 0.2 })
   );
-  for (const [sx, sz, rotY, nsGreen] of [
-    [6.6, 6.6, 0, true],
-    [-6.6, -6.6, Math.PI, true],
-    [6.6, -6.6, -Math.PI / 2, false],
-    [-6.6, 6.6, Math.PI / 2, false],
-  ] as const) {
-    const pole = new THREE.Mesh(track(new THREE.CylinderGeometry(0.09, 0.11, 5.6, 8)), poleMat);
-    pole.position.set(sx, 2.8, sz);
-    scene.add(pole);
+  const tlPoleGeo = track(new THREE.CylinderGeometry(0.09, 0.13, 5.9, 8));
+  const tlArmGeo = track(new THREE.BoxGeometry(0.14, 0.14, 4.2));
+  const tlBackplateGeo = track(new THREE.BoxGeometry(0.56, 1.38, 0.06));
+  const tlHousingGeo = track(new THREE.BoxGeometry(0.42, 1.24, 0.28));
+  const tlVisorGeo = track(new THREE.CylinderGeometry(0.13, 0.13, 0.14, 10, 1, true, -Math.PI * 0.5, Math.PI));
+  const tlLensGeo = track(new THREE.CircleGeometry(0.115, 12));
 
-    const arm = new THREE.Mesh(track(new THREE.BoxGeometry(3.4, 0.14, 0.14)), poleMat);
-    arm.position.set(sx - Math.sign(sx) * 1.6, 5.4, sz);
-    scene.add(arm);
+  const buildSignalHead = (mats: ReturnType<typeof makeSignalMats>, scale = 1): THREE.Group => {
+    const head = new THREE.Group();
+    const backplate = new THREE.Mesh(tlBackplateGeo, signalBackplateMat);
+    backplate.position.z = -0.02;
+    head.add(backplate);
 
-    const housing = new THREE.Mesh(track(new THREE.BoxGeometry(0.38, 0.9, 0.34)), podiumMat);
-    housing.position.set(sx - Math.sign(sx) * 2.4, 5.1, sz);
-    housing.rotation.y = rotY;
-    scene.add(housing);
+    const housing = new THREE.Mesh(tlHousingGeo, signalHousingMat);
+    housing.position.z = 0.12;
+    head.add(housing);
 
-    const lens = new THREE.Mesh(
-      track(new THREE.SphereGeometry(0.11, 8, 8)),
-      nsGreen ? signalGreenMat : signalRedMat
-    );
-    lens.position.set(sx - Math.sign(sx) * 2.4, nsGreen ? 4.85 : 5.32, sz);
-    scene.add(lens);
+    const aspects: [number, THREE.MeshStandardMaterial][] = [
+      [0.37, mats.red],
+      [0, mats.amber],
+      [-0.37, mats.green],
+    ];
+    for (const [ly, mat] of aspects) {
+      const lens = new THREE.Mesh(tlLensGeo, mat);
+      lens.position.set(0, ly, 0.268);
+      head.add(lens);
+
+      const visor = new THREE.Mesh(tlVisorGeo, signalHousingMat);
+      visor.rotation.x = Math.PI / 2;
+      visor.rotation.z = Math.PI;
+      visor.position.set(0, ly + 0.02, 0.31);
+      head.add(visor);
+    }
+    head.scale.setScalar(scale);
+    return head;
+  };
+
+  const trafficIntersections: [number, number][] = [
+    [-60, -60],
+    [0, -60],
+    [60, -60],
+    [-60, 0],
+    [0, 0],
+    [60, 0],
+    [-60, 60],
+    [0, 60],
+    [60, 60],
+    [0, 142],
+    [0, -142],
+    [142, 0],
+    [-142, 0],
+  ];
+
+  for (const [ix, iz] of trafficIntersections) {
+    const groupIdx = Math.abs(Math.round(ix / 60) + Math.round(iz / 60)) % 2;
+    const grp = signalGroups[groupIdx];
+
+    // 4 far-side approach posts for right-hand driving lanes:
+    // rotY=Math.PI faces -Z (for +Z traffic), rotY=0 faces +Z (for -Z traffic),
+    // rotY=-Math.PI/2 faces -X (for +X traffic), rotY=Math.PI/2 faces +X (for -X traffic).
+    const corners: [number, number, number, 'ns' | 'ew'][] = [
+      [ix - 6.8, iz + 6.8, Math.PI, 'ns'],
+      [ix + 6.8, iz - 6.8, 0, 'ns'],
+      [ix + 6.8, iz + 6.8, -Math.PI / 2, 'ew'],
+      [ix - 6.8, iz - 6.8, Math.PI / 2, 'ew'],
+    ];
+
+    for (const [px, pz, rotY, axis] of corners) {
+      const postRoot = new THREE.Group();
+      postRoot.position.set(px, 0, pz);
+      postRoot.rotation.y = rotY;
+
+      const pole = new THREE.Mesh(tlPoleGeo, poleMat);
+      pole.position.y = 2.95;
+      pole.castShadow = !isSoftwareGl;
+      postRoot.add(pole);
+
+      // Cantilever arm sweeps right across oncoming right-hand lane
+      const arm = new THREE.Mesh(tlArmGeo, poleMat);
+      arm.rotation.y = Math.PI / 2;
+      arm.position.set(1.9, 5.72, 0);
+      postRoot.add(arm);
+
+      const mats = axis === 'ns' ? grp.ns : grp.ew;
+
+      // Overhead mast-arm 3-aspect head
+      const mainHead = buildSignalHead(mats, 1.0);
+      mainHead.position.set(3.4, 5.15, 0);
+      postRoot.add(mainHead);
+
+      // Secondary lower post-mounted head for cockpit / close-stop visibility
+      const lowHead = buildSignalHead(mats, 0.72);
+      lowHead.position.set(0, 3.0, 0.16);
+      postRoot.add(lowHead);
+
+      scene.add(postRoot);
+      physics.addStaticCylinderCollider(px, 2.5, pz, 2.5, 0.16);
+    }
   }
 
   // Streetlights (Instanced Poles + Cantilever Arms + Glow Bulbs + Night PointLights)
@@ -1499,19 +1978,19 @@ export function buildOpenWorld(
   }
 
   // Reusable colors for Day/Night sky interpolation
-  const cDayZenith = new THREE.Color(0x1d4ed8);
-  const cDayHorizon = new THREE.Color(0x93c5fd);
+  const cDayZenith = new THREE.Color(0x1e40af);
+  const cDayHorizon = new THREE.Color(0x7cb3ea);
   const cSunsetZenith = new THREE.Color(0x312e81);
-  const cSunsetHorizon = new THREE.Color(0xf97316);
+  const cSunsetHorizon = new THREE.Color(0xd97706);
   const cNightZenith = new THREE.Color(0x030712);
   const cNightHorizon = new THREE.Color(0x0f172a);
   const cHorizon = new THREE.Color();
   const cZenith = new THREE.Color();
-  const cSunWarm = new THREE.Color(0xfffbeb);
-  const cSunGold = new THREE.Color(0xfb923c);
+  const cSunWarm = new THREE.Color(0xfff3e0);
+  const cSunGold = new THREE.Color(0xf59e0b);
   const cMoonCool = new THREE.Color(0x93c5fd);
 
-  const fog = new THREE.FogExp2(0x93c5fd, 0.0021);
+  const fog = new THREE.FogExp2(0x7cb3ea, 0.0017);
   scene.fog = fog;
   scene.background = cDayHorizon.clone();
 
@@ -1538,47 +2017,50 @@ export function buildOpenWorld(
       cHorizon.copy(cSunsetHorizon).lerp(cDayHorizon, t);
       cZenith.copy(cSunsetZenith).lerp(cDayZenith, t);
       sunLight.color.copy(cSunGold).lerp(cSunWarm, t);
-      sunLight.intensity = 1.3 + t * 0.7;
-      hemiLight.intensity = 0.6 + t * 0.35;
-      ambientLight.intensity = 0.22 + t * 0.1;
+      sunLight.intensity = 1.05 + t * 0.42;
+      hemiLight.intensity = 0.42 + t * 0.22;
+      ambientLight.intensity = 0.12 + t * 0.05;
       starMat.opacity = 0;
-      lampBulbMat.emissiveIntensity = 0.1;
-      tHeadlightMat.emissiveIntensity = 0.7;
+      lampBulbMat.emissiveIntensity = 0.08;
+      tHeadlightMat.emissiveIntensity = 0.6;
       nightStreetLights.forEach((l) => (l.intensity = 0));
-      fog.density = 0.0019;
+      if (stationCanopyLight) stationCanopyLight.intensity = 0.6;
+      fog.density = 0.0017;
       skyUniforms.uSunColor.value.copy(cSunGold).lerp(cSunWarm, t);
-      skyUniforms.uSunGlow.value = 0.85 + t * 0.15;
-      skyUniforms.uCloudAlpha.value = 0.75;
+      skyUniforms.uSunGlow.value = 0.65 + t * 0.13;
+      skyUniforms.uCloudAlpha.value = 0.68;
     } else if (sunElev > -0.14) {
       const t = (sunElev + 0.14) / 0.32;
       cHorizon.copy(cNightHorizon).lerp(cSunsetHorizon, t);
       cZenith.copy(cNightZenith).lerp(cSunsetZenith, t);
       sunLight.color.copy(cMoonCool).lerp(cSunGold, t);
-      sunLight.intensity = 0.4 + t * 0.9;
-      hemiLight.intensity = 0.28 + t * 0.32;
-      ambientLight.intensity = 0.18;
+      sunLight.intensity = 0.36 + t * 0.69;
+      hemiLight.intensity = 0.24 + t * 0.18;
+      ambientLight.intensity = 0.12;
       starMat.opacity = (1 - t) * 0.7;
-      lampBulbMat.emissiveIntensity = (1 - t) * 2.8;
-      tHeadlightMat.emissiveIntensity = 1.6 + (1 - t) * 1.4;
-      nightStreetLights.forEach((l) => (l.intensity = (1 - t) * 16));
-      fog.density = 0.0025;
+      lampBulbMat.emissiveIntensity = (1 - t) * 2.4;
+      tHeadlightMat.emissiveIntensity = 1.4 + (1 - t) * 1.1;
+      nightStreetLights.forEach((l) => (l.intensity = (1 - t) * 14));
+      if (stationCanopyLight) stationCanopyLight.intensity = (1 - t) * 6.5;
+      fog.density = 0.0023;
       skyUniforms.uSunColor.value.copy(cMoonCool).lerp(cSunGold, t);
-      skyUniforms.uSunGlow.value = 0.35 + t * 0.65;
-      skyUniforms.uCloudAlpha.value = 0.35 + t * 0.4;
+      skyUniforms.uSunGlow.value = 0.3 + t * 0.5;
+      skyUniforms.uCloudAlpha.value = 0.35 + t * 0.33;
     } else {
       cHorizon.copy(cNightHorizon);
       cZenith.copy(cNightZenith);
       sunLight.color.copy(cMoonCool);
-      sunLight.intensity = 0.42;
-      hemiLight.intensity = 0.28;
-      ambientLight.intensity = 0.18;
+      sunLight.intensity = 0.38;
+      hemiLight.intensity = 0.24;
+      ambientLight.intensity = 0.12;
       starMat.opacity = 0.92;
-      lampBulbMat.emissiveIntensity = 3.2;
-      tHeadlightMat.emissiveIntensity = 2.8;
-      nightStreetLights.forEach((l) => (l.intensity = 18));
-      fog.density = 0.0031;
+      lampBulbMat.emissiveIntensity = 2.8;
+      tHeadlightMat.emissiveIntensity = 2.4;
+      nightStreetLights.forEach((l) => (l.intensity = 14));
+      if (stationCanopyLight) stationCanopyLight.intensity = 7.5;
+      fog.density = 0.0029;
       skyUniforms.uSunColor.value.copy(cMoonCool);
-      skyUniforms.uSunGlow.value = 0.22;
+      skyUniforms.uSunGlow.value = 0.2;
       skyUniforms.uCloudAlpha.value = 0.15;
     }
 
@@ -1590,15 +2072,48 @@ export function buildOpenWorld(
     stars.position.set(carPos.x, 0, carPos.z);
   };
 
+  let signalPhaseTimer = 0;
+  const setAspectState = (
+    mats: (typeof signalGroups)[number]['ns'],
+    state: 'green' | 'amber' | 'red'
+  ) => {
+    mats.green.emissiveIntensity = state === 'green' ? 2.4 : 0.06;
+    mats.green.color.setHex(state === 'green' ? 0x10b981 : 0x052e16);
+    mats.amber.emissiveIntensity = state === 'amber' ? 2.4 : 0.06;
+    mats.amber.color.setHex(state === 'amber' ? 0xf59e0b : 0x451a03);
+    mats.red.emissiveIntensity = state === 'red' ? 2.4 : 0.06;
+    mats.red.color.setHex(state === 'red' ? 0xef4444 : 0x450a0a);
+  };
+
+  const updateTrafficLights = (dt: number) => {
+    signalPhaseTimer = (signalPhaseTimer + dt) % 16;
+    signalGroups.forEach((grp, idx) => {
+      const localT = (signalPhaseTimer + idx * 8) % 16;
+      if (localT < 6.0) {
+        setAspectState(grp.ns, 'green');
+        setAspectState(grp.ew, 'red');
+      } else if (localT < 7.5) {
+        setAspectState(grp.ns, 'amber');
+        setAspectState(grp.ew, 'red');
+      } else if (localT < 8.0) {
+        setAspectState(grp.ns, 'red');
+        setAspectState(grp.ew, 'red');
+      } else if (localT < 14.0) {
+        setAspectState(grp.ns, 'red');
+        setAspectState(grp.ew, 'green');
+      } else if (localT < 15.5) {
+        setAspectState(grp.ns, 'red');
+        setAspectState(grp.ew, 'amber');
+      } else {
+        setAspectState(grp.ns, 'red');
+        setAspectState(grp.ew, 'red');
+      }
+    });
+  };
+  updateTrafficLights(0);
+
   const sampleHighway = (prog: number, laneOffset: number) => {
-    const a = prog * Math.PI * 2;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    const p = 4.2;
-    const r =
-      (222 + laneOffset) / Math.pow(Math.pow(Math.abs(ca), p) + Math.pow(Math.abs(sa), p), 1 / p);
-    const x = ca * r;
-    const z = sa * r;
+    const [x, z] = sampleHighwayCenterlinePoint(prog * Math.PI * 2, laneOffset);
     return { x, z };
   };
 
@@ -1651,6 +2166,7 @@ export function buildOpenWorld(
     trafficCars,
     updateDayNight,
     updateTraffic,
+    updateTrafficLights,
     dispose,
   };
 }

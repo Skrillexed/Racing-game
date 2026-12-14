@@ -161,18 +161,18 @@ export function createRoadTexture(maxAnisotropy = 4): THREE.CanvasTexture {
     }
   }
 
-  // Crisp white edge shoulder lines
-  ctx.fillStyle = '#e2e8f0';
+  // Crisp white edge shoulder lines (slightly toned down for filmic sunlight balance)
+  ctx.fillStyle = '#cbd5e1';
   ctx.fillRect(14, 0, 10, 512);
   ctx.fillRect(488, 0, 10, 512);
 
   // Dashed amber center divider with reflective cat-eye dots
-  ctx.fillStyle = '#f59e0b';
+  ctx.fillStyle = '#d97706';
   for (let y = 16; y < 512; y += 96) {
     ctx.fillRect(250, y, 12, 52);
-    ctx.fillStyle = '#fef3c7';
+    ctx.fillStyle = '#fde68a';
     ctx.fillRect(253, y + 60, 6, 6);
-    ctx.fillStyle = '#f59e0b';
+    ctx.fillStyle = '#d97706';
   }
 
   return configureTex(canvas, maxAnisotropy, true, true);
@@ -181,7 +181,7 @@ export function createRoadTexture(maxAnisotropy = 4): THREE.CanvasTexture {
 export function createCrosswalkTexture(maxAnisotropy = 4): THREE.CanvasTexture {
   const [canvas, ctx] = createCanvas(256, 256);
   ctx.clearRect(0, 0, 256, 256);
-  ctx.fillStyle = 'rgba(241, 245, 249, 0.85)';
+  ctx.fillStyle = 'rgba(218, 226, 236, 0.78)';
   for (let x = 14; x < 242; x += 38) {
     ctx.fillRect(x, 12, 22, 232);
   }
@@ -541,4 +541,208 @@ export function createLicensePlateTexture(
 
   return configureTex(canvas, 4, true, false);
 }
+
+/**
+ * Illuminated Apex Fuel canopy fascia banner texture.
+ */
+export function createGasCanopySignTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = createCanvas(512, 96);
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, 512, 96);
+
+  ctx.fillStyle = '#0284c7';
+  ctx.fillRect(0, 0, 512, 12);
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(0, 84, 512, 12);
+
+  // Diagonal racing accent badge
+  ctx.fillStyle = '#dc2626';
+  ctx.beginPath();
+  ctx.moveTo(28, 18);
+  ctx.lineTo(74, 18);
+  ctx.lineTo(54, 78);
+  ctx.lineTo(8, 78);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 38px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('APEX FUEL', 96, 48);
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = 'bold 20px monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText('98 · 95 · DIESEL', 490, 48);
+
+  return configureTex(canvas, 4, true, false);
+}
+
+/**
+ * Detailed dual-grade fuel pump LCD & selector faceplate texture.
+ */
+export function createFuelPumpFaceTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = createCanvas(128, 256);
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(0, 0, 128, 256);
+
+  // Header brand bar
+  ctx.fillStyle = '#0284c7';
+  ctx.fillRect(6, 6, 116, 28);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('APEX FUEL', 64, 25);
+
+  // Digital LCD price & liters display
+  ctx.fillStyle = '#090d14';
+  ctx.fillRect(12, 44, 104, 62);
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(12, 44, 104, 62);
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = 'bold 18px monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText('$ 00.00', 108, 68);
+  ctx.fillStyle = '#34d399';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText('00.00 L', 108, 92);
+
+  // Octane / fuel grade selector buttons
+  const grades = [
+    { label: '98', color: '#dc2626' },
+    { label: '95', color: '#0284c7' },
+    { label: 'DSL', color: '#eab308' },
+  ];
+  grades.forEach((g, idx) => {
+    const bx = 12 + idx * 36;
+    ctx.fillStyle = g.color;
+    ctx.fillRect(bx, 118, 32, 34);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(g.label, bx + 16, 139);
+  });
+
+  // Card payment keypad + stainless lower panel
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(16, 164, 96, 36);
+  ctx.fillStyle = '#64748b';
+  ctx.fillRect(22, 172, 26, 18);
+  ctx.fillStyle = '#22c55e';
+  ctx.fillRect(58, 174, 44, 14);
+
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(10, 210, 108, 38);
+
+  return configureTex(canvas, 4, true, false);
+}
+
+/**
+ * Tall roadside digital price pylon sign texture.
+ */
+export function createPricePylonTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = createCanvas(160, 320);
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, 160, 320);
+
+  ctx.fillStyle = '#0284c7';
+  ctx.fillRect(0, 0, 160, 72);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 26px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('APEX', 80, 32);
+  ctx.font = 'bold 18px sans-serif';
+  ctx.fillStyle = '#fde68a';
+  ctx.fillText('FUEL & MART', 80, 56);
+
+  const rows = [
+    { grade: '98 OCT', price: '1.89', col: '#ef4444' },
+    { grade: '95 SUP', price: '1.69', col: '#38bdf8' },
+    { grade: 'DIESEL', price: '1.55', col: '#f59e0b' },
+  ];
+  rows.forEach((r, i) => {
+    const ry = 88 + i * 64;
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(10, ry, 140, 52);
+    ctx.fillStyle = r.col;
+    ctx.fillRect(10, ry, 10, 52);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(r.grade, 28, ry + 20);
+    ctx.fillStyle = '#4ade80';
+    ctx.font = 'bold 24px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(r.price, 142, ry + 38);
+  });
+
+  ctx.fillStyle = '#0ea5e9';
+  ctx.fillRect(0, 286, 160, 34);
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 16px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('OPEN 24 HRS', 80, 308);
+
+  return configureTex(canvas, 4, true, false);
+}
+
+/**
+ * Modern convenience store glass & masonry storefront texture ("APEX MART").
+ */
+export function createStorefrontTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = createCanvas(512, 256);
+  // Textured charcoal brick / panel wall
+  ctx.fillStyle = '#27303f';
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Header fascia band
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, 512, 54);
+  ctx.fillStyle = '#0284c7';
+  ctx.fillRect(0, 48, 512, 6);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 28px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('APEX MART  ·  COFFEE & SERVICE', 256, 33);
+
+  // Warm illuminated storefront windows (left & right)
+  for (const wx of [24, 324]) {
+    const grad = ctx.createLinearGradient(0, 74, 0, 214);
+    grad.addColorStop(0, '#bae6fd');
+    grad.addColorStop(0.55, '#fde68a');
+    grad.addColorStop(1, '#334155');
+    ctx.fillStyle = grad;
+    ctx.fillRect(wx, 74, 164, 140);
+
+    // Interior shelf silhouettes
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.fillRect(wx + 12, 130, 140, 12);
+    ctx.fillRect(wx + 12, 162, 140, 12);
+
+    // Window mullions
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(wx, 74, 164, 140);
+    ctx.beginPath();
+    ctx.moveTo(wx + 82, 74);
+    ctx.lineTo(wx + 82, 214);
+    ctx.stroke();
+  }
+
+  // Center double automatic glass doors
+  ctx.fillStyle = '#0b1220';
+  ctx.fillRect(208, 76, 96, 178);
+  ctx.fillStyle = 'rgba(186, 230, 253, 0.45)';
+  ctx.fillRect(214, 84, 39, 164);
+  ctx.fillRect(259, 84, 39, 164);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillRect(247, 152, 4, 32);
+  ctx.fillRect(261, 152, 4, 32);
+
+  return configureTex(canvas, 4, true, false);
+}
+
 

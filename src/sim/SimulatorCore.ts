@@ -223,7 +223,7 @@ export class SimulatorCore {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 0.9;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setSize(width, height);
     this.container.appendChild(this.renderer.domElement);
@@ -235,9 +235,10 @@ export class SimulatorCore {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.15, 650);
 
-    // Procedural Studio Environment Map for metallic & clearcoat reflections
+    // Procedural Studio Environment Map for metallic & clearcoat reflections (moderated so outdoor whites stay crisp)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.36;
     pmrem.dispose();
 
     // Physics & World
@@ -392,9 +393,9 @@ export class SimulatorCore {
     composer.addPass(new RenderPass(this.scene, this.camera));
     const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(width, height),
-      0.24,
-      0.45,
-      0.96
+      0.15,
+      0.32,
+      1.05
     );
     composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
@@ -886,8 +887,9 @@ export class SimulatorCore {
         this.signalBlinkOn = false;
       }
 
-      // Update traffic
+      // Update traffic & animated intersection traffic lights
       this.worldCtrl.updateTraffic(rawDt, this.settings.trafficEnabled);
+      this.worldCtrl.updateTrafficLights(rawDt);
 
       // Sync Car Visual Rig from Physics
       const pos = this.physics.chassisBody.translation();
@@ -916,6 +918,19 @@ export class SimulatorCore {
         this.settings.timeOfDayHours
       );
 
+      // Pull-up automatic refueling when parked next to Apex Fuel pumps (-82, 36)
+      if (!this.playerOnFoot && telemetry.speedKmh < 3.5) {
+        const distToPumps = Math.hypot(pos.x - -82, pos.z - 36);
+        if (distToPumps < 7.5 && this.physics.drivetrain.fuelPct < 99.6) {
+          this.physics.drivetrain.fuelPct = Math.min(
+            100,
+            this.physics.drivetrain.fuelPct + rawDt * 18
+          );
+          telemetry.fuelPct = this.physics.drivetrain.fuelPct;
+          telemetry.shiftHint = `Refueling at Apex Fuel (${Math.round(telemetry.fuelPct)}%)`;
+        }
+      }
+
       if (this.exitHintTimer > 0) {
         this.exitHintTimer = Math.max(0, this.exitHintTimer - rawDt);
         telemetry.shiftHint = 'Slow down below 10 km/h to exit car';
@@ -939,6 +954,13 @@ export class SimulatorCore {
         telemetry,
         rawDt,
         !this.playerOnFoot && this.cameraMode === 'cockpit'
+      );
+      const sunAngle = (((this.settings.timeOfDayHours - 6) / 24) * Math.PI * 2);
+      const sunElev = Math.sin(sunAngle);
+      this.scene.environmentIntensity = THREE.MathUtils.clamp(
+        0.18 + Math.max(0, sunElev + 0.15) * 0.2,
+        0.18,
+        0.36
       );
       this.worldCtrl.updateDayNight(
         this.settings.timeOfDayHours,
