@@ -176,6 +176,7 @@ interface PedalClusterProps {
   brake: number;
   clutch: number;
   handbrake: boolean;
+  speedKmh: number;
   clutchBitePct: number;
   onThrottle: (v: number) => void;
   onBrake: (v: number) => void;
@@ -188,27 +189,80 @@ export const PedalCluster: React.FC<PedalClusterProps> = ({
   brake,
   clutch,
   handbrake,
+  speedKmh,
   onThrottle,
   onBrake,
   onClutch,
   onHandbrake,
 }) => {
+  const hbPtrId = useRef<number | null>(null);
+  const hbHoldMode = useRef(false);
+  const isMoving = speedKmh > 6;
+
+  const releaseHandbrakeHold = (target?: HTMLButtonElement, pointerId?: number) => {
+    hbPtrId.current = null;
+    if (target && pointerId !== undefined) {
+      try {
+        if (target.hasPointerCapture(pointerId)) {
+          target.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // ignore if already released
+      }
+    }
+    if (hbHoldMode.current) {
+      hbHoldMode.current = false;
+      onHandbrake(false);
+    }
+  };
+
   return (
     <div className="flex flex-col items-end gap-2 touch-none select-none">
-      {/* Handbrake Hold/Toggle */}
+      {/* Handbrake: Hold-to-Drift when moving, Tap-to-Park when stopped */}
       <button
         type="button"
         onPointerDown={(e) => {
           e.stopPropagation();
-          onHandbrake(!handbrake);
+          if (hbPtrId.current !== null) return;
+          hbPtrId.current = e.pointerId;
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore if capture unsupported
+          }
+          if (isMoving) {
+            hbHoldMode.current = true;
+            onHandbrake(true);
+          } else {
+            hbHoldMode.current = false;
+            onHandbrake(!handbrake);
+          }
         }}
-        className={`min-h-[42px] px-4 rounded-xl font-display font-bold text-xs tracking-wide border transition-colors ${
+        onPointerUp={(e) => {
+          if (hbPtrId.current !== e.pointerId) return;
+          e.stopPropagation();
+          releaseHandbrakeHold(e.currentTarget, e.pointerId);
+        }}
+        onPointerCancel={(e) => {
+          if (hbPtrId.current !== e.pointerId) return;
+          e.stopPropagation();
+          releaseHandbrakeHold(e.currentTarget, e.pointerId);
+        }}
+        onLostPointerCapture={(e) => {
+          if (hbPtrId.current !== e.pointerId) return;
+          releaseHandbrakeHold();
+        }}
+        className={`min-h-[42px] px-4 rounded-xl font-display font-bold text-xs tracking-wide border transition-colors touch-none ${
           handbrake
             ? 'bg-rose-600 text-white border-rose-300'
             : 'bg-slate-950/85 text-slate-200 border-white/15 active:bg-slate-800'
         }`}
       >
-        HANDBRAKE {handbrake ? 'ON' : 'OFF'}
+        {isMoving
+          ? handbrake
+            ? 'HANDBRAKE · SLIDE'
+            : 'HANDBRAKE · HOLD'
+          : `HANDBRAKE ${handbrake ? 'ON' : 'OFF'}`}
       </button>
 
       {/* 3-Pedal Layout: Clutch | Brake | Gas */}

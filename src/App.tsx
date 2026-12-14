@@ -121,6 +121,8 @@ export default function App() {
 
   // Track keyboard state cleanly without fighting touch controls
   const keysRef = useRef<Record<string, boolean>>({});
+  const spaceHandbrakeHoldRef = useRef(false);
+  const speedKmhRef = useRef(0);
   const freeLookPtrRef = useRef<{ id: number; x: number; y: number } | null>(null);
 
   // Mount Three.js + Rapier Simulator once
@@ -130,7 +132,10 @@ export default function App() {
 
     const save = initialSaveRef.current;
     const sim = new SimulatorCore(el, save.settings, save.odometerKm, save.fuelPct, {
-      onTelemetry: (t) => setTelemetry(t),
+      onTelemetry: (t) => {
+        speedKmhRef.current = t.speedKmh;
+        setTelemetry(t);
+      },
       onReady: () => setReady(true),
       onError: (msg) => setErrorMsg(msg),
       onCustomVehicleChange: (cfg) => setCustomVehicleConfig(cfg),
@@ -329,7 +334,13 @@ export default function App() {
       } else if (!sim.playerOnFoot) {
         if (e.code === 'Space') {
           e.preventDefault();
-          sim.inputs.handbrake = !sim.inputs.handbrake;
+          if (speedKmhRef.current > 6) {
+            spaceHandbrakeHoldRef.current = true;
+            sim.inputs.handbrake = true;
+          } else {
+            spaceHandbrakeHoldRef.current = false;
+            sim.inputs.handbrake = !sim.inputs.handbrake;
+          }
         } else if (e.code === 'KeyI') {
           sim.toggleIgnition();
         } else if (e.code === 'KeyC') {
@@ -373,14 +384,31 @@ export default function App() {
 
     const onKeyUp = (e: KeyboardEvent) => {
       keysRef.current[e.code] = false;
+      if (e.code === 'Space' && spaceHandbrakeHoldRef.current) {
+        spaceHandbrakeHoldRef.current = false;
+        if (simRef.current) {
+          simRef.current.inputs.handbrake = false;
+        }
+      }
+      syncKeyboardInputs();
+    };
+
+    const onWindowBlur = () => {
+      keysRef.current = {};
+      if (spaceHandbrakeHoldRef.current && simRef.current) {
+        spaceHandbrakeHoldRef.current = false;
+        simRef.current.inputs.handbrake = false;
+      }
       syncKeyboardInputs();
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
     };
   }, [cycleCamera, importerOpen, soundModalOpen, telemetry.gear]);
 
@@ -547,6 +575,7 @@ export default function App() {
             brake={telemetry.brake}
             clutch={telemetry.clutch}
             handbrake={telemetry.handbrake}
+            speedKmh={telemetry.speedKmh}
             clutchBitePct={telemetry.clutchBitePct}
             onThrottle={(v) => {
               if (simRef.current) {

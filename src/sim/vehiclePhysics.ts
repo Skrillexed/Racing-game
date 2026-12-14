@@ -388,16 +388,19 @@ export class VehiclePhysicsEngine {
       const surfProps = getSurfacePropertiesAt(sx, sz);
       if (i === 2) dominantSurface = surfProps.surface;
 
-      // Handbrake kills rear lateral grip to enable realistic drift/slide
+      // Handbrake: when moving, release rear lateral bite smoothly for a controllable slide;
+      // when stopped/crawling, keep full holding lock.
       const isRear = i >= 2;
-      const handbrakeLateralScale = isRear && inputs.handbrake ? 0.22 : 1.0;
+      const movingDriftHb = inputs.handbrake && speedMs > 2.0;
+      const handbrakeLateralScale = isRear && inputs.handbrake ? (movingDriftHb ? 0.14 : 0.25) : 1.0;
+      const handbrakeLongScale = isRear && movingDriftHb ? 0.65 : 1.0;
 
       // Understeer / Oversteer dynamic grip tuning:
       // High throttle on low grip surfaces slightly reduces rear lateral grip (power oversteer)
       const powerSlipScale =
         isRear && driveRes.wheelDriveForceN > 2800 && surfProps.tireFriction < 1.1 ? 0.78 : 1.0;
 
-      this.controller.setWheelFrictionSlip(i, surfProps.tireFriction);
+      this.controller.setWheelFrictionSlip(i, surfProps.tireFriction * handbrakeLongScale);
       this.controller.setWheelSideFrictionStiffness(
         i,
         surfProps.sideFriction * handbrakeLateralScale * powerSlipScale
@@ -423,8 +426,9 @@ export class VehiclePhysicsEngine {
 
     const maxBrakeTorque = 58 * absMod; // Rapier wheelBrake impulse scale
     const frontBrake = this.smoothedBrake * maxBrakeTorque * 1.15;
+    const movingDriftHb = inputs.handbrake && speedMs > 2.0;
     const rearBrake = inputs.handbrake
-      ? 95
+      ? (movingDriftHb ? 22 : 95)
       : this.smoothedBrake * maxBrakeTorque * 0.85;
     const parkBrake = driveRes.parkingBrakeLock ? 120 : 0;
 
@@ -450,13 +454,20 @@ export class VehiclePhysicsEngine {
     this.controller.setWheelEngineForce(2, perRearWheelN);
     this.controller.setWheelEngineForce(3, perRearWheelN);
 
+    // Gentle yaw-initiation assist when holding handbrake + steering while moving so the tail steps out cleanly
+    if (movingDriftHb && speedMs > 2.5 && Math.abs(steerNorm) > 0.06) {
+      const driftTorque = steerNorm * Math.min(1, speedMs / 16) * CAR_MASS * 1.35 * clampedDt;
+      this.chassisBody.applyTorqueImpulse({ x: 0, y: driftTorque, z: 0 }, true);
+    }
+
     // 6. Aerodynamic Drag, Rolling Resistance, Cornering Speed Loss & Off-Road Micro-Bumps
     const surfaceInfo = SURFACE_PROPS[dominantSurface];
     if (speedMs > 0.05) {
       const aeroDragN = 0.5 * 1.225 * 0.68 * speedMs * speedMs;
       const rollingResN = surfaceInfo.rollingResistance * CAR_MASS * 9.81;
-      // Cornering scrub drag: sharp turns bleed forward momentum naturally
-      const lateralScrubN = Math.abs(lateralSpeedMs) * speedMs * 42 * (1 + Math.abs(steerNorm));
+      // Cornering scrub drag: sharp turns bleed forward momentum naturally (softened while handbrake drifting so slides carry momentum)
+      const scrubScale = movingDriftHb ? 0.42 : 1.0;
+      const lateralScrubN = Math.abs(lateralSpeedMs) * speedMs * 42 * scrubScale * (1 + Math.abs(steerNorm));
       const totalDragN = aeroDragN + rollingResN + lateralScrubN;
 
       const dragDir = _vVel.clone().normalize().multiplyScalar(-totalDragN * clampedDt);
