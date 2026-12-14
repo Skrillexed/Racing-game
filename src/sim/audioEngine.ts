@@ -41,6 +41,8 @@ const AUDIO_MIME_MAP: Record<string, 'wav' | 'mp3' | 'ogg'> = {
   'application/ogg': 'ogg',
 };
 
+const safeNum = (v: number, fallback = 0): number => (Number.isFinite(v) ? v : fallback);
+
 export function detectSupportedAudioFormat(
   fileName: string,
   mimeType: string
@@ -118,18 +120,16 @@ export async function decodeEngineAudioFile(
 export class VehicleAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
-  private masterCompressor: DynamicsCompressorNode | null = null;
+  private masterLimiter: DynamicsCompressorNode | null = null;
 
-  // Spatial Stereo Car Bus (pans & attenuates car relative to camera)
+  // Spatial Stereo Car Bus (pans & attenuates car relative to camera without phase comb-filtering)
   private carPerspectiveFilter: BiquadFilterNode | null = null;
   private carDistanceGain: GainNode | null = null;
   private carMasterPanner: StereoPannerNode | null = null;
 
-  // Built-in Multi-Layer GT Engine Synth Nodes
-  private oscBankL: OscillatorNode | null = null;
-  private oscBankR: OscillatorNode | null = null;
-  private oscSnarlL: OscillatorNode | null = null;
-  private oscSnarlR: OscillatorNode | null = null;
+  // Built-in Multi-Layer GT Engine Synth Nodes (phase-locked, zero beat-warble)
+  private oscFund: OscillatorNode | null = null;
+  private oscMidHarm: OscillatorNode | null = null;
   private oscRumble: OscillatorNode | null = null;
   private oscSub: OscillatorNode | null = null;
   private lopeLfo: OscillatorNode | null = null;
@@ -139,14 +139,11 @@ export class VehicleAudioEngine {
   private exhaustFormantFilter: BiquadFilterNode | null = null;
   private exhaustLowGain: GainNode | null = null;
   private exhaustSnarlGain: GainNode | null = null;
-  private subFilter: BiquadFilterNode | null = null;
   private subGain: GainNode | null = null;
   private engineGain: GainNode | null = null;
 
-  // Throttle Intake / Induction Bark Layer (Noise pulse-modulated by firing cadence)
+  // Throttle Air Intake / Induction Growl Layer (clean stereo filtered noise, no AM buzz)
   private intakeFilter: BiquadFilterNode | null = null;
-  private intakeModOsc: OscillatorNode | null = null;
-  private intakePulseGain: GainNode | null = null;
   private intakeGain: GainNode | null = null;
 
   // Starter Motor Cranking Cadence Layer
@@ -167,7 +164,7 @@ export class VehicleAudioEngine {
   private customBaseRpm = 1800;
   private customLoadVersion = 0;
 
-  // Stereo Noise Channels (Tire Squeal L/R, Road/Gravel, Wind)
+  // Seamless Stereo Noise Channels (Tire Squeal L/R, Road/Gravel, Wind)
   private noiseBufferStereo: AudioBuffer | null = null;
   private squealFilterL: BiquadFilterNode | null = null;
   private squealFilterR: BiquadFilterNode | null = null;
@@ -178,7 +175,7 @@ export class VehicleAudioEngine {
   private windFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
 
-  // Horn Oscillators (routed through spatial car bus)
+  // Horn Oscillators
   private hornOscA: OscillatorNode | null = null;
   private hornOscB: OscillatorNode | null = null;
   private hornGain: GainNode | null = null;
@@ -234,127 +231,139 @@ export class VehicleAudioEngine {
     for (let i = 0; i < harmonics.length; i++) {
       const n = i + 1;
       const amp = harmonics[i];
-      // Phase-offset harmonics produce realistic asymmetric combustion pressure spikes
-      real[n] = amp * Math.sin(n * skew) * 0.65;
+      real[n] = amp * Math.sin(n * skew) * 0.58;
       imag[n] = amp * Math.cos(n * skew * 0.5);
     }
     return ctx.createPeriodicWave(real, imag, { disableNormalization: false });
+  }
+
+  private buildSeamlessStereoPinkNoise(ctx: AudioContext, durationSec = 3.0): AudioBuffer {
+    const sampleRate = ctx.sampleRate;
+    const len = Math.floor(sampleRate * durationSec);
+    const crossLen = Math.min(4096, Math.floor(len * 0.1));
+    const buf = ctx.createBuffer(2, len, sampleRate);
+
+    for (let ch = 0; ch < 2; ch++) {
+      const raw = new Float32Array(len + crossLen);
+      let b0 = 0, b1 = 0, b2 = 0;
+      for (let i = 0; i < raw.length; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.997 * b0 + white * 0.029;
+        b1 = 0.985 * b1 + white * 0.032;
+        b2 = 0.950 * b2 + white * 0.048;
+        raw[i] = (b0 + b1 + b2 + white * 0.16) * 0.72;
+      }
+      // Equal-power crossfade at loop boundary so continuous loops never click
+      const out = buf.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        if (i < crossLen) {
+          const t = i / crossLen;
+          const fadeIn = Math.sin(t * Math.PI * 0.5);
+          const fadeOut = Math.cos(t * Math.PI * 0.5);
+          out[i] = raw[i] * fadeIn + raw[len + i] * fadeOut;
+        } else {
+          out[i] = raw[i];
+        }
+      }
+    }
+    return buf;
   }
 
   private setupGraph(): void {
     if (!this.ctx || this.initialized) return;
     const ctx = this.ctx;
 
-    // Master Limiter/Compressor -> Master Volume -> Stereo Output
-    this.masterCompressor = ctx.createDynamicsCompressor();
-    this.masterCompressor.threshold.value = -14;
-    this.masterCompressor.knee.value = 12;
-    this.masterCompressor.ratio.value = 4.2;
-    this.masterCompressor.attack.value = 0.004;
-    this.masterCompressor.release.value = 0.14;
+    // Gentle Protective Output Limiter (high threshold so normal engine & shifts NEVER duck/cut out)
+    this.masterLimiter = ctx.createDynamicsCompressor();
+    this.masterLimiter.threshold.value = -3.5;
+    this.masterLimiter.knee.value = 6;
+    this.masterLimiter.ratio.value = 6;
+    this.masterLimiter.attack.value = 0.005;
+    this.masterLimiter.release.value = 0.12;
 
     this.masterGain = ctx.createGain();
     this.masterGain.gain.value = this.enabled ? this.volume : 0;
-    this.masterCompressor.connect(this.masterGain).connect(ctx.destination);
+    this.masterLimiter.connect(this.masterGain).connect(ctx.destination);
 
-    // Spatial Stereo Vehicle Bus (preserves internal L/R stereo width while panning/attenuating in 3D)
+    // Spatial Stereo Vehicle Bus (preserves internal L/R stereo stage while panning/attenuating cleanly)
     this.carPerspectiveFilter = ctx.createBiquadFilter();
     this.carPerspectiveFilter.type = 'lowpass';
     this.carPerspectiveFilter.frequency.value = 7200;
-    this.carPerspectiveFilter.Q.value = 0.6;
+    this.carPerspectiveFilter.Q.value = 0.55;
 
     this.carDistanceGain = ctx.createGain();
     this.carDistanceGain.gain.value = 1.0;
 
     this.carMasterPanner = this.createStereoPanNode(ctx, 0);
 
-    // Subtle Stereo Room Early Reflections (Haas L/R cross-delay for wide physical body)
-    const splitter = ctx.createChannelSplitter(2);
-    const merger = ctx.createChannelMerger(2);
-    const reflDelayL = ctx.createDelay(0.05);
-    const reflDelayR = ctx.createDelay(0.05);
-    reflDelayL.delayTime.value = 0.009;
-    reflDelayR.delayTime.value = 0.013;
-    const reflGainL = ctx.createGain();
-    const reflGainR = ctx.createGain();
-    reflGainL.gain.value = 0.14;
-    reflGainR.gain.value = 0.14;
+    this.carPerspectiveFilter
+      .connect(this.carDistanceGain)
+      .connect(this.carMasterPanner)
+      .connect(this.masterLimiter);
 
-    this.carPerspectiveFilter.connect(this.carDistanceGain).connect(this.carMasterPanner);
-    this.carMasterPanner.connect(this.masterCompressor);
-    this.carMasterPanner.connect(splitter);
-    splitter.connect(reflDelayL, 1);
-    splitter.connect(reflDelayR, 0);
-    reflDelayL.connect(reflGainL).connect(merger, 0, 0);
-    reflDelayR.connect(reflGainR).connect(merger, 0, 1);
-    merger.connect(this.masterCompressor);
-
-    // 1. Multi-Layer GT Sports Engine Synth
-    // Sculpted harmonic combustion waves (rich punch without buzzsaw harshness)
+    // 1. Multi-Layer GT Sports Engine Synth (Phase-coherent L/R Stereo Spectral Width)
     const combustWave = this.buildCombustionWave(
       ctx,
-      [1.0, 0.86, 0.64, 0.45, 0.30, 0.21, 0.14, 0.09, 0.055, 0.032, 0.018, 0.01],
+      [1.0, 0.84, 0.62, 0.44, 0.29, 0.19, 0.12, 0.075, 0.045, 0.025, 0.014],
       0.42
     );
     const snarlWave = this.buildCombustionWave(
       ctx,
-      [0.35, 0.85, 0.92, 0.72, 0.56, 0.40, 0.28, 0.18, 0.12, 0.075, 0.045, 0.025],
-      0.78
+      [0.32, 0.85, 0.90, 0.70, 0.52, 0.36, 0.24, 0.15, 0.095, 0.055, 0.03],
+      0.76
     );
 
-    // Warm Asymmetric Tube/Header Soft-Clip Saturation
+    // Warm Asymmetric Soft-Clip Saturation (no 2x oversampling CPU spike on mobile)
     const headerShaper = ctx.createWaveShaper();
-    const curve = new Float32Array(512);
-    for (let i = 0; i < 512; i++) {
-      const x = (i * 2) / 512 - 1;
-      curve[i] = Math.tanh(x * 2.25 + 0.14 * x * x) * 0.92;
+    const curve = new Float32Array(256);
+    for (let i = 0; i < 256; i++) {
+      const x = (i * 2) / 256 - 1;
+      curve[i] = Math.tanh(x * 1.95 + 0.12 * x * x) * 0.9;
     }
     headerShaper.curve = curve;
-    headerShaper.oversample = '2x';
 
     this.engineGain = ctx.createGain();
     this.engineGain.gain.value = 0;
     this.engineGain.connect(this.carPerspectiveFilter);
 
-    // Parallel Exhaust Body (Low-Mid Muffler) & Header Snarl Formant
+    // Exhaust Muffler Warm Body (slightly left-centered) & Header Snarl Formant (slightly right-centered)
+    // Using complementary L/R stereo spectral balance gives wide stereo body WITHOUT pitch beat-warbling
     this.exhaustLowFilter = ctx.createBiquadFilter();
     this.exhaustLowFilter.type = 'lowpass';
     this.exhaustLowFilter.frequency.value = 260;
-    this.exhaustLowFilter.Q.value = 2.2;
+    this.exhaustLowFilter.Q.value = 1.8;
     this.exhaustLowGain = ctx.createGain();
-    this.exhaustLowGain.gain.value = 0.72;
+    this.exhaustLowGain.gain.value = 0.65;
+    const lowPan = this.createStereoPanNode(ctx, -0.22);
 
     this.exhaustFormantFilter = ctx.createBiquadFilter();
     this.exhaustFormantFilter.type = 'bandpass';
-    this.exhaustFormantFilter.frequency.value = 520;
-    this.exhaustFormantFilter.Q.value = 1.5;
+    this.exhaustFormantFilter.frequency.value = 500;
+    this.exhaustFormantFilter.Q.value = 1.35;
     this.exhaustSnarlGain = ctx.createGain();
-    this.exhaustSnarlGain.gain.value = 0.48;
+    this.exhaustSnarlGain.gain.value = 0.42;
+    const snarlPan = this.createStereoPanNode(ctx, 0.24);
 
-    headerShaper.connect(this.exhaustLowFilter).connect(this.exhaustLowGain).connect(this.engineGain);
+    headerShaper
+      .connect(this.exhaustLowFilter)
+      .connect(this.exhaustLowGain)
+      .connect(lowPan)
+      .connect(this.engineGain);
     headerShaper
       .connect(this.exhaustFormantFilter)
       .connect(this.exhaustSnarlGain)
+      .connect(snarlPan)
       .connect(this.engineGain);
 
-    // Dual Stereo Exhaust Cylinder Banks (L & R bank detuned for stereo depth)
-    this.oscBankL = ctx.createOscillator();
-    this.oscBankL.setPeriodicWave(combustWave);
-    this.oscBankL.frequency.value = 40;
+    // Core Combustion Oscillators (locked frequency ratios = pure clean growl, zero warble)
+    this.oscFund = ctx.createOscillator();
+    this.oscFund.setPeriodicWave(combustWave);
+    this.oscFund.frequency.value = 40;
 
-    this.oscBankR = ctx.createOscillator();
-    this.oscBankR.setPeriodicWave(combustWave);
-    this.oscBankR.frequency.value = 40.3;
+    this.oscMidHarm = ctx.createOscillator();
+    this.oscMidHarm.setPeriodicWave(snarlWave);
+    this.oscMidHarm.frequency.value = 80;
 
-    this.oscSnarlL = ctx.createOscillator();
-    this.oscSnarlL.setPeriodicWave(snarlWave);
-    this.oscSnarlL.frequency.value = 80;
-
-    this.oscSnarlR = ctx.createOscillator();
-    this.oscSnarlR.setPeriodicWave(snarlWave);
-    this.oscSnarlR.frequency.value = 80.5;
-
-    // Half-Order V8 Burble / Rumble + Deep Sub-Bass Body
     this.oscRumble = ctx.createOscillator();
     this.oscRumble.setPeriodicWave(combustWave);
     this.oscRumble.frequency.value = 20;
@@ -363,110 +372,74 @@ export class VehicleAudioEngine {
     this.oscSub.type = 'sine';
     this.oscSub.frequency.value = 20;
 
-    this.subFilter = ctx.createBiquadFilter();
-    this.subFilter.type = 'lowpass';
-    this.subFilter.frequency.value = 145;
+    const subFilter = ctx.createBiquadFilter();
+    subFilter.type = 'lowpass';
+    subFilter.frequency.value = 135;
     this.subGain = ctx.createGain();
-    this.subGain.gain.value = 0.56;
+    this.subGain.gain.value = 0.48;
 
-    // Camshaft Idle Lope LFO (subtle organic RPM breathing at idle)
+    // Subtle Camshaft Idle Lope LFO
     this.lopeLfo = ctx.createOscillator();
     this.lopeLfo.type = 'sine';
-    this.lopeLfo.frequency.value = 4.6;
+    this.lopeLfo.frequency.value = 4.4;
     this.lopeGain = ctx.createGain();
-    this.lopeGain.gain.value = 1.1;
+    this.lopeGain.gain.value = 0.85;
     this.lopeLfo.connect(this.lopeGain);
-    this.lopeGain.connect(this.oscBankL.frequency);
-    this.lopeGain.connect(this.oscBankR.frequency);
+    this.lopeGain.connect(this.oscFund.frequency);
     this.lopeGain.connect(this.oscRumble.frequency);
 
-    const bankGainL = ctx.createGain();
-    bankGainL.gain.value = 0.36;
-    const bankGainR = ctx.createGain();
-    bankGainR.gain.value = 0.36;
-    const snarlGainL = ctx.createGain();
-    snarlGainL.gain.value = 0.22;
-    const snarlGainR = ctx.createGain();
-    snarlGainR.gain.value = 0.22;
+    const fundGain = ctx.createGain();
+    fundGain.gain.value = 0.56;
+    const midHarmGain = ctx.createGain();
+    midHarmGain.gain.value = 0.34;
     const rumbleGain = ctx.createGain();
-    rumbleGain.gain.value = 0.28;
+    rumbleGain.gain.value = 0.26;
 
-    const panL = this.createStereoPanNode(ctx, -0.42);
-    const panR = this.createStereoPanNode(ctx, 0.42);
-    const panSnarlL = this.createStereoPanNode(ctx, -0.52);
-    const panSnarlR = this.createStereoPanNode(ctx, 0.52);
+    // Gentle stereo spread between fundamental, midrange snarl, and rumble
+    const fundPan = this.createStereoPanNode(ctx, -0.14);
+    const midPan = this.createStereoPanNode(ctx, 0.16);
 
-    this.oscBankL.connect(bankGainL).connect(panL).connect(headerShaper);
-    this.oscBankR.connect(bankGainR).connect(panR).connect(headerShaper);
-    this.oscSnarlL.connect(snarlGainL).connect(panSnarlL).connect(this.exhaustFormantFilter);
-    this.oscSnarlR.connect(snarlGainR).connect(panSnarlR).connect(this.exhaustFormantFilter);
+    this.oscFund.connect(fundGain).connect(fundPan).connect(headerShaper);
+    this.oscMidHarm.connect(midHarmGain).connect(midPan).connect(this.exhaustFormantFilter);
     this.oscRumble.connect(rumbleGain).connect(headerShaper);
+    this.oscSub.connect(subFilter).connect(this.subGain).connect(this.engineGain);
 
-    this.oscSub.connect(this.subFilter).connect(this.subGain).connect(this.engineGain);
-
-    this.oscBankL.start();
-    this.oscBankR.start();
-    this.oscSnarlL.start();
-    this.oscSnarlR.start();
+    this.oscFund.start();
+    this.oscMidHarm.start();
     this.oscRumble.start();
     this.oscSub.start();
     this.lopeLfo.start();
 
-    // 2. Shared Decorrelated 2-Channel Stereo Pink Noise Buffer (2.5s seamless loop)
-    const sampleRate = ctx.sampleRate;
-    const bufferLen = Math.floor(sampleRate * 2.5);
-    this.noiseBufferStereo = ctx.createBuffer(2, bufferLen, sampleRate);
-    for (let ch = 0; ch < 2; ch++) {
-      const data = this.noiseBufferStereo.getChannelData(ch);
-      let b0 = 0, b1 = 0, b2 = 0;
-      for (let i = 0; i < bufferLen; i++) {
-        const white = Math.random() * 2 - 1;
-        b0 = 0.997 * b0 + white * 0.029;
-        b1 = 0.985 * b1 + white * 0.032;
-        b2 = 0.950 * b2 + white * 0.048;
-        data[i] = (b0 + b1 + b2 + white * 0.18) * 0.8;
-      }
-    }
+    // 2. Seamless 2-Channel Decorrelated Stereo Pink Noise Buffer
+    this.noiseBufferStereo = this.buildSeamlessStereoPinkNoise(ctx, 3.0);
 
-    // Throttle Air Intake / Induction Growl Layer (pulse-modulated stereo noise)
+    // Throttle Air Intake / Induction Growl Layer (smooth resonant stereo noise, zero AM buzz)
     const intakeSrc = ctx.createBufferSource();
     intakeSrc.buffer = this.noiseBufferStereo;
     intakeSrc.loop = true;
 
     this.intakeFilter = ctx.createBiquadFilter();
     this.intakeFilter.type = 'bandpass';
-    this.intakeFilter.frequency.value = 460;
-    this.intakeFilter.Q.value = 1.7;
-
-    this.intakePulseGain = ctx.createGain();
-    this.intakePulseGain.gain.value = 0.65;
-
-    this.intakeModOsc = ctx.createOscillator();
-    this.intakeModOsc.type = 'sine';
-    this.intakeModOsc.frequency.value = 40;
-    const intakeModDepth = ctx.createGain();
-    intakeModDepth.gain.value = 0.35;
-    this.intakeModOsc.connect(intakeModDepth).connect(this.intakePulseGain.gain);
+    this.intakeFilter.frequency.value = 440;
+    this.intakeFilter.Q.value = 1.4;
 
     this.intakeGain = ctx.createGain();
     this.intakeGain.gain.value = 0;
 
     intakeSrc
       .connect(this.intakeFilter)
-      .connect(this.intakePulseGain)
       .connect(this.intakeGain)
       .connect(this.carPerspectiveFilter);
     intakeSrc.start();
-    this.intakeModOsc.start();
 
-    // Starter Motor Cranking Cadence Layer (rhythmic compression-stroke pulses)
+    // Starter Motor Cranking Cadence Layer
     this.crankMotorOsc = ctx.createOscillator();
-    this.crankMotorOsc.type = 'sawtooth';
-    this.crankMotorOsc.frequency.value = 315;
+    this.crankMotorOsc.type = 'triangle';
+    this.crankMotorOsc.frequency.value = 285;
     const crankFilter = ctx.createBiquadFilter();
     crankFilter.type = 'bandpass';
-    crankFilter.frequency.value = 620;
-    crankFilter.Q.value = 2.0;
+    crankFilter.frequency.value = 540;
+    crankFilter.Q.value = 1.8;
 
     this.crankGain = ctx.createGain();
     this.crankGain.gain.value = 0;
@@ -475,11 +448,11 @@ export class VehicleAudioEngine {
     crankCarrier.gain.value = 0.55;
     this.crankPulseLfo = ctx.createOscillator();
     this.crankPulseLfo.type = 'sine';
-    this.crankPulseLfo.frequency.value = 5.6;
+    this.crankPulseLfo.frequency.value = 5.4;
     const crankLfoDepth = ctx.createGain();
-    crankLfoDepth.gain.value = 0.45;
+    crankLfoDepth.gain.value = 0.4;
     const crankPitchDepth = ctx.createGain();
-    crankPitchDepth.gain.value = 42;
+    crankPitchDepth.gain.value = 34;
     this.crankPulseLfo.connect(crankLfoDepth).connect(crankCarrier.gain);
     this.crankPulseLfo.connect(crankPitchDepth).connect(this.crankMotorOsc.frequency);
 
@@ -511,43 +484,42 @@ export class VehicleAudioEngine {
     this.customEngineGain.gain.value = 0;
     this.customEngineFilter.connect(this.customEngineGain).connect(this.carPerspectiveFilter);
 
-    // 3. Stereo Tire Squeal (Independent L & R Channels balanced by lateral cornering load)
+    // 3. Stereo Tire Squeal (L/R balanced by lateral cornering load)
     const squealSrcL = ctx.createBufferSource();
     squealSrcL.buffer = this.noiseBufferStereo;
     squealSrcL.loop = true;
     const squealSrcR = ctx.createBufferSource();
     squealSrcR.buffer = this.noiseBufferStereo;
     squealSrcR.loop = true;
-    squealSrcR.loopStart = 0.7;
 
     this.squealFilterL = ctx.createBiquadFilter();
     this.squealFilterL.type = 'bandpass';
     this.squealFilterL.frequency.value = 1040;
-    this.squealFilterL.Q.value = 7.2;
+    this.squealFilterL.Q.value = 6.8;
     this.squealGainL = ctx.createGain();
     this.squealGainL.gain.value = 0;
-    const squealPanL = this.createStereoPanNode(ctx, -0.58);
+    const squealPanL = this.createStereoPanNode(ctx, -0.55);
     squealSrcL
       .connect(this.squealFilterL)
       .connect(this.squealGainL)
       .connect(squealPanL)
-      .connect(this.masterCompressor);
+      .connect(this.masterLimiter);
 
     this.squealFilterR = ctx.createBiquadFilter();
     this.squealFilterR.type = 'bandpass';
-    this.squealFilterR.frequency.value = 1090;
-    this.squealFilterR.Q.value = 7.2;
+    this.squealFilterR.frequency.value = 1085;
+    this.squealFilterR.Q.value = 6.8;
     this.squealGainR = ctx.createGain();
     this.squealGainR.gain.value = 0;
-    const squealPanR = this.createStereoPanNode(ctx, 0.58);
+    const squealPanR = this.createStereoPanNode(ctx, 0.55);
     squealSrcR
       .connect(this.squealFilterR)
       .connect(this.squealGainR)
       .connect(squealPanR)
-      .connect(this.masterCompressor);
+      .connect(this.masterLimiter);
 
-    squealSrcL.start();
-    squealSrcR.start();
+    squealSrcL.start(0, 0);
+    squealSrcR.start(0, 1.1);
 
     // True Stereo Road / Gravel / Dirt Texture Noise
     const roadSrc = ctx.createBufferSource();
@@ -558,8 +530,8 @@ export class VehicleAudioEngine {
     this.roadNoiseFilter.frequency.value = 320;
     this.roadNoiseGain = ctx.createGain();
     this.roadNoiseGain.gain.value = 0;
-    roadSrc.connect(this.roadNoiseFilter).connect(this.roadNoiseGain).connect(this.masterCompressor);
-    roadSrc.start();
+    roadSrc.connect(this.roadNoiseFilter).connect(this.roadNoiseGain).connect(this.masterLimiter);
+    roadSrc.start(0, 0.4);
 
     // True Stereo Wind Ambience
     const windSrc = ctx.createBufferSource();
@@ -568,11 +540,11 @@ export class VehicleAudioEngine {
     this.windFilter = ctx.createBiquadFilter();
     this.windFilter.type = 'bandpass';
     this.windFilter.frequency.value = 420;
-    this.windFilter.Q.value = 1.1;
+    this.windFilter.Q.value = 1.0;
     this.windGain = ctx.createGain();
     this.windGain.gain.value = 0;
-    windSrc.connect(this.windFilter).connect(this.windGain).connect(this.masterCompressor);
-    windSrc.start();
+    windSrc.connect(this.windFilter).connect(this.windGain).connect(this.masterLimiter);
+    windSrc.start(0, 1.8);
 
     // 4. Dual-Tone Automotive Horn (spatialized with car)
     this.hornGain = ctx.createGain();
@@ -665,7 +637,7 @@ export class VehicleAudioEngine {
     this.customAudioBuffer = null;
     this.stopCustomSourceNode();
     if (this.customEngineGain && this.ctx) {
-      this.customEngineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.04);
+      this.customEngineGain.gain.setTargetAtTime(0, this.ctx.currentTime + 0.006, 0.04);
     }
   }
 
@@ -673,7 +645,11 @@ export class VehicleAudioEngine {
     this.enabled = enabled;
     this.volume = volume;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(enabled ? volume : 0, this.ctx.currentTime, 0.05);
+      this.masterGain.gain.setTargetAtTime(
+        enabled ? safeNum(volume, 0.7) : 0,
+        this.ctx.currentTime + 0.006,
+        0.05
+      );
     }
   }
 
@@ -684,207 +660,209 @@ export class VehicleAudioEngine {
     spatial: AudioSpatialState = DEFAULT_SPATIAL
   ): void {
     if (!this.ctx || !this.initialized || this.ctx.state !== 'running') return;
+    // Slight lookahead prevents sample-quantum timing glitches on continuous AudioParam updates
     const now = this.ctx.currentTime;
+    const tAt = now + 0.008;
     this.lastSpatial = spatial;
+
+    const rpm = safeNum(t.rpm, 0);
+    const speedKmh = safeNum(t.speedKmh, 0);
+    const throttle = safeNum(t.throttle, 0);
+    const wheelSlip = safeNum(t.wheelSlip, 0);
+    const pan = Math.max(-0.9, Math.min(0.9, safeNum(spatial.pan, 0)));
+    const distanceM = Math.max(0, safeNum(spatial.distanceM, 5));
+    const rearAspect = Math.max(0, Math.min(1, safeNum(spatial.rearAspect, 0.85)));
+    const latG = safeNum(spatial.lateralG, 0);
 
     // 0. Update Stereo Car Spatial Stage (3D camera panning, distance attenuation & cabin filter)
     if (this.carMasterPanner && this.carDistanceGain && this.carPerspectiveFilter) {
-      const clampedPan = Math.max(-0.92, Math.min(0.92, spatial.pan));
-      this.carMasterPanner.pan.setTargetAtTime(clampedPan, now, 0.03);
+      this.carMasterPanner.pan.setTargetAtTime(pan, tAt, 0.04);
 
-      const distOver = Math.max(0, spatial.distanceM - 7.5);
-      const distAtten = spatial.inCockpit ? 0.92 : Math.max(0.08, 1 / (1 + distOver * 0.085));
-      this.carDistanceGain.gain.setTargetAtTime(distAtten, now, 0.04);
+      const distOver = Math.max(0, distanceM - 7.5);
+      const distAtten = spatial.inCockpit ? 0.94 : Math.max(0.08, 1 / (1 + distOver * 0.085));
+      this.carDistanceGain.gain.setTargetAtTime(distAtten, tAt, 0.045);
 
       const perspCutoff = spatial.inCockpit
-        ? 2350
-        : Math.max(1200, 7800 - distOver * 85);
-      this.carPerspectiveFilter.frequency.setTargetAtTime(perspCutoff, now, 0.05);
+        ? 2450
+        : Math.max(1200, 7600 - distOver * 85);
+      this.carPerspectiveFilter.frequency.setTargetAtTime(perspCutoff, tAt, 0.05);
     }
 
     const usingCustom = Boolean(this.customEngineSource && this.customAudioBuffer);
 
     // 1. Engine RPM, Load, Cranking & Induction Synth (or Custom Sample Playback)
     if (t.engineRunning || t.engineCranking) {
-      const rpmNorm = Math.min(1, t.rpm / 7200);
-      const engineBraking = t.throttle < 0.06 && t.clutchBitePct > 40 && t.rpm > 1700;
+      const rpmNorm = Math.min(1, Math.max(0, rpm / 7200));
+      const engineBraking = throttle < 0.06 && t.clutchBitePct > 40 && rpm > 1700;
 
       if (usingCustom && this.customEngineSource && this.customEngineFilter && this.customEngineGain) {
-        this.engineGain!.gain.setTargetAtTime(0, now, 0.03);
-        this.intakeGain!.gain.setTargetAtTime(0, now, 0.03);
-        this.crankGain!.gain.setTargetAtTime(0, now, 0.03);
+        this.engineGain!.gain.setTargetAtTime(0, tAt, 0.03);
+        this.intakeGain!.gain.setTargetAtTime(0, tAt, 0.03);
+        this.crankGain!.gain.setTargetAtTime(0, tAt, 0.03);
 
-        const rawRate = t.engineCranking ? 0.42 : t.rpm / Math.max(600, this.customBaseRpm);
+        const rawRate = t.engineCranking ? 0.42 : rpm / Math.max(600, this.customBaseRpm);
         const playbackRate = Math.min(3.2, Math.max(0.38, rawRate));
-        this.customEngineSource.playbackRate.setTargetAtTime(playbackRate, now, 0.035);
+        this.customEngineSource.playbackRate.setTargetAtTime(playbackRate, tAt, 0.04);
 
-        const cutoff = 520 + rpmNorm * 4400 + t.throttle * 3400 + (engineBraking ? 450 : 0);
-        this.customEngineFilter.frequency.setTargetAtTime(cutoff, now, 0.04);
+        const cutoff = 520 + rpmNorm * 4400 + throttle * 3400 + (engineBraking ? 450 : 0);
+        this.customEngineFilter.frequency.setTargetAtTime(cutoff, tAt, 0.045);
 
         const customAmp = t.engineCranking
           ? 0.34
-          : 0.42 + rpmNorm * 0.28 + t.throttle * 0.28 + (engineBraking ? 0.08 : 0);
-        this.customEngineGain.gain.setTargetAtTime(customAmp, now, 0.04);
+          : 0.42 + rpmNorm * 0.28 + throttle * 0.28 + (engineBraking ? 0.08 : 0);
+        this.customEngineGain.gain.setTargetAtTime(customAmp, tAt, 0.045);
       } else {
         if (this.customEngineGain) {
-          this.customEngineGain.gain.setTargetAtTime(0, now, 0.04);
+          this.customEngineGain.gain.setTargetAtTime(0, tAt, 0.04);
         }
 
-        // Rich 6/V8-style GT firing cadence: (RPM / 60) * 3.0 -> ~40 Hz idle up to ~360 Hz redline
-        const crankPulseMod = t.engineCranking
-          ? 1 + 0.16 * Math.sin(now * 35.0)
-          : 1.0;
-        const fireHz = Math.max(16, (t.rpm / 60) * 3.0) * crankPulseMod;
+        // Rich V6/V8 GT firing cadence: (RPM / 60) * 3.0 -> ~40 Hz idle up to ~360 Hz redline
+        const crankPulseMod = t.engineCranking ? 1 + 0.14 * Math.sin(now * 34.0) : 1.0;
+        const fireHz = Math.max(16, (rpm / 60) * 3.0) * crankPulseMod;
 
-        this.oscBankL!.frequency.setTargetAtTime(fireHz * 0.995, now, 0.02);
-        this.oscBankR!.frequency.setTargetAtTime(fireHz * 1.005, now, 0.02);
-        this.oscSnarlL!.frequency.setTargetAtTime(fireHz * 1.99, now, 0.02);
-        this.oscSnarlR!.frequency.setTargetAtTime(fireHz * 2.01, now, 0.02);
-        this.oscRumble!.frequency.setTargetAtTime(fireHz * 0.502, now, 0.022);
-        this.oscSub!.frequency.setTargetAtTime(fireHz * 0.5, now, 0.022);
-        this.intakeModOsc!.frequency.setTargetAtTime(fireHz, now, 0.022);
+        this.oscFund!.frequency.setTargetAtTime(fireHz, tAt, 0.025);
+        this.oscMidHarm!.frequency.setTargetAtTime(fireHz * 2.0, tAt, 0.025);
+        this.oscRumble!.frequency.setTargetAtTime(fireHz * 0.502, tAt, 0.028);
+        this.oscSub!.frequency.setTargetAtTime(fireHz * 0.5, tAt, 0.028);
 
-        // Camshaft idle lope fades out cleanly once revs climb
-        const idleLopeDepth = t.engineCranking ? 0 : Math.max(0, 1 - (t.rpm - 750) / 1400) * 1.35;
-        this.lopeGain!.gain.setTargetAtTime(idleLopeDepth, now, 0.06);
+        // Camshaft idle lope fades out smoothly once revs climb
+        const idleLopeDepth = t.engineCranking ? 0 : Math.max(0, 1 - (rpm - 750) / 1400) * 1.1;
+        this.lopeGain!.gain.setTargetAtTime(idleLopeDepth, tAt, 0.06);
 
         // Dynamic Exhaust Low-Pass + Header Snarl Formant tuned by load & camera angle
-        const exhaustPresence = 0.55 + spatial.rearAspect * 0.55;
-        const lowCutoff =
-          185 +
-          rpmNorm * 1350 +
-          t.throttle * 820 +
-          (engineBraking ? 260 : 0);
-        this.exhaustLowFilter!.frequency.setTargetAtTime(lowCutoff, now, 0.03);
+        const exhaustPresence = 0.6 + rearAspect * 0.45;
+        const lowCutoff = 185 + rpmNorm * 1250 + throttle * 780 + (engineBraking ? 240 : 0);
+        this.exhaustLowFilter!.frequency.setTargetAtTime(lowCutoff, tAt, 0.035);
 
-        const formantHz = 410 + rpmNorm * 1450 + t.throttle * 460;
-        this.exhaustFormantFilter!.frequency.setTargetAtTime(formantHz, now, 0.03);
+        const formantHz = 400 + rpmNorm * 1350 + throttle * 440;
+        this.exhaustFormantFilter!.frequency.setTargetAtTime(formantHz, tAt, 0.035);
         this.exhaustSnarlGain!.gain.setTargetAtTime(
-          (0.24 + t.throttle * 0.44 + rpmNorm * 0.34) * exhaustPresence,
-          now,
-          0.035
-        );
-
-        this.subGain!.gain.setTargetAtTime(
-          spatial.inCockpit ? 0.68 : 0.52,
-          now,
+          (0.22 + throttle * 0.36 + rpmNorm * 0.28) * exhaustPresence,
+          tAt,
           0.04
         );
 
-        const baseAmp = t.engineCranking
-          ? 0.14
-          : 0.16 + rpmNorm * 0.19 + t.throttle * 0.15 + (engineBraking ? 0.075 : 0);
-        this.engineGain!.gain.setTargetAtTime(baseAmp, now, 0.03);
+        this.subGain!.gain.setTargetAtTime(spatial.inCockpit ? 0.54 : 0.42, tAt, 0.045);
 
-        // Air Intake / Induction Bark (stronger under heavy throttle, front aspect & cockpit)
-        const intakeFrontBoost = spatial.inCockpit ? 1.25 : 1.15 - spatial.rearAspect * 0.35;
-        const intakeCutoff = 380 + rpmNorm * 1350 + t.throttle * 580;
-        this.intakeFilter!.frequency.setTargetAtTime(intakeCutoff, now, 0.03);
+        const baseAmp = t.engineCranking
+          ? 0.13
+          : 0.14 + rpmNorm * 0.15 + throttle * 0.12 + (engineBraking ? 0.05 : 0);
+        this.engineGain!.gain.setTargetAtTime(baseAmp, tAt, 0.035);
+
+        // Air Intake / Induction Growl (smooth filtered broadband roar, zero AM buzz)
+        const intakeFrontBoost = spatial.inCockpit ? 1.2 : 1.1 - rearAspect * 0.35;
+        const intakeCutoff = 340 + rpmNorm * 1150 + throttle * 520;
+        this.intakeFilter!.frequency.setTargetAtTime(intakeCutoff, tAt, 0.035);
         const intakeAmp = t.engineCranking
           ? 0
-          : (0.025 + t.throttle * (0.14 + rpmNorm * 0.16)) * intakeFrontBoost;
-        this.intakeGain!.gain.setTargetAtTime(intakeAmp, now, 0.03);
+          : (0.015 + throttle * (0.085 + rpmNorm * 0.095)) * intakeFrontBoost;
+        this.intakeGain!.gain.setTargetAtTime(intakeAmp, tAt, 0.035);
 
         // Starter Motor Cranking Solenoid + Whir
-        this.crankGain!.gain.setTargetAtTime(t.engineCranking ? 0.16 : 0, now, 0.025);
+        this.crankGain!.gain.setTargetAtTime(t.engineCranking ? 0.12 : 0, tAt, 0.03);
 
         // Subtle high-RPM fuel-cut limiter chatter near 7000 RPM
         if (
           t.engineRunning &&
-          t.rpm > 6850 &&
-          t.throttle > 0.6 &&
-          now - this.lastLimiterPopTime > 0.075
+          rpm > 6860 &&
+          throttle > 0.65 &&
+          now - this.lastLimiterPopTime > 0.11
         ) {
           this.lastLimiterPopTime = now;
-          this.playExhaustPop(0.75);
+          this.playExhaustPop(0.65, 0, (Math.random() - 0.5) * 0.5);
         }
       }
 
       // Transmission Straight-Cut Whine when in gear & moving
       if (this.oscWhine && this.whineGain) {
         const inDriveGear = t.gear !== 'P' && t.gear !== 'N' && t.clutchBitePct > 45;
-        const whineHz = 185 + t.speedKmh * 5.9 + (t.gear === 'R' ? 220 : 0);
-        const whineScale = spatial.inCockpit ? 1.35 : 0.75;
+        const whineHz = 185 + speedKmh * 5.9 + (t.gear === 'R' ? 220 : 0);
+        const whineScale = spatial.inCockpit ? 1.25 : 0.72;
         const whineAmp =
-          inDriveGear && t.speedKmh > 10
+          inDriveGear && speedKmh > 10
             ? Math.min(
-                0.048,
-                ((t.speedKmh / 160) * 0.028 + (t.gear === 'R' || t.gear === '1' ? 0.014 : 0)) *
+                0.04,
+                ((speedKmh / 160) * 0.024 + (t.gear === 'R' || t.gear === '1' ? 0.012 : 0)) *
                   whineScale
               )
             : 0;
-        this.oscWhine.frequency.setTargetAtTime(whineHz, now, 0.05);
-        this.whineGain.gain.setTargetAtTime(whineAmp, now, 0.05);
+        this.oscWhine.frequency.setTargetAtTime(whineHz, tAt, 0.05);
+        this.whineGain.gain.setTargetAtTime(whineAmp, tAt, 0.05);
       }
 
       // Overrun Exhaust Crackle & Pops when lifting off throttle at mid/high RPM
-      const sharpLift = this.prevThrottle > 0.38 && t.throttle < 0.08 && t.rpm > 3100;
+      const sharpLift = this.prevThrottle > 0.42 && throttle < 0.08 && rpm > 3300;
       const sharpDownshiftDecel =
-        engineBraking && t.rpm - this.prevRpm > 420 && t.rpm > 3600;
-      if (!usingCustom && t.engineRunning && (sharpLift || sharpDownshiftDecel) && now - this.lastPopTime > 0.42) {
+        engineBraking && rpm - this.prevRpm > 450 && rpm > 3700;
+      if (
+        !usingCustom &&
+        t.engineRunning &&
+        (sharpLift || sharpDownshiftDecel) &&
+        now - this.lastPopTime > 0.55
+      ) {
         this.lastPopTime = now;
-        this.playExhaustPopCluster(t.rpm);
+        this.playExhaustPopCluster(rpm);
       }
     } else {
-      this.engineGain!.gain.setTargetAtTime(0, now, 0.08);
-      this.intakeGain!.gain.setTargetAtTime(0, now, 0.06);
-      this.crankGain!.gain.setTargetAtTime(0, now, 0.04);
+      this.engineGain!.gain.setTargetAtTime(0, tAt, 0.08);
+      this.intakeGain!.gain.setTargetAtTime(0, tAt, 0.06);
+      this.crankGain!.gain.setTargetAtTime(0, tAt, 0.04);
       if (this.customEngineGain) {
-        this.customEngineGain.gain.setTargetAtTime(0, now, 0.08);
+        this.customEngineGain.gain.setTargetAtTime(0, tAt, 0.08);
       }
       if (this.whineGain) {
-        this.whineGain.gain.setTargetAtTime(0, now, 0.06);
+        this.whineGain.gain.setTargetAtTime(0, tAt, 0.06);
       }
     }
-    this.prevThrottle = t.throttle;
-    this.prevRpm = t.rpm;
+    this.prevThrottle = throttle;
+    this.prevRpm = rpm;
 
     // 2. Stereo Tire Squeal (balanced dynamically L/R by cornering lateral G)
     const onPaved = t.surfaceType === 'asphalt' || t.surfaceType === 'wet_asphalt';
     const squealThreshold = t.surfaceType === 'wet_asphalt' ? 0.35 : 0.25;
     const baseSqueal =
-      onPaved && t.wheelSlip > squealThreshold && t.speedKmh > 6
-        ? Math.min(0.26, (t.wheelSlip - squealThreshold) * 0.42)
+      onPaved && wheelSlip > squealThreshold && speedKmh > 6
+        ? Math.min(0.18, (wheelSlip - squealThreshold) * 0.32)
         : 0;
-    const latBias = Math.max(-0.45, Math.min(0.45, spatial.lateralG * 0.32));
-    const squealFreq = 910 + t.wheelSlip * 350;
-    this.squealGainL!.gain.setTargetAtTime(baseSqueal * (1 - latBias), now, 0.04);
-    this.squealGainR!.gain.setTargetAtTime(baseSqueal * (1 + latBias), now, 0.04);
-    this.squealFilterL!.frequency.setTargetAtTime(squealFreq * 0.985, now, 0.05);
-    this.squealFilterR!.frequency.setTargetAtTime(squealFreq * 1.015, now, 0.05);
+    const latBias = Math.max(-0.42, Math.min(0.42, latG * 0.3));
+    const squealFreq = 910 + wheelSlip * 340;
+    this.squealGainL!.gain.setTargetAtTime(baseSqueal * (1 - latBias), tAt, 0.045);
+    this.squealGainR!.gain.setTargetAtTime(baseSqueal * (1 + latBias), tAt, 0.045);
+    this.squealFilterL!.frequency.setTargetAtTime(squealFreq * 0.985, tAt, 0.05);
+    this.squealFilterR!.frequency.setTargetAtTime(squealFreq * 1.015, tAt, 0.05);
 
     // 3. Stereo Road & Off-Road Surface Texture Noise
-    const speedFrac = Math.min(1, t.speedKmh / 110);
-    let surfaceMult = 0.08;
+    const speedFrac = Math.min(1, speedKmh / 110);
+    let surfaceMult = 0.07;
     let roadCutoff = 260;
     if (t.surfaceType === 'gravel') {
-      surfaceMult = 0.28;
-      roadCutoff = 950;
+      surfaceMult = 0.22;
+      roadCutoff = 920;
     } else if (t.surfaceType === 'dirt') {
-      surfaceMult = 0.24;
-      roadCutoff = 620;
+      surfaceMult = 0.19;
+      roadCutoff = 600;
     } else if (t.surfaceType === 'grass') {
-      surfaceMult = 0.20;
-      roadCutoff = 480;
-    } else if (t.surfaceType === 'wet_asphalt') {
       surfaceMult = 0.16;
-      roadCutoff = 1150;
+      roadCutoff = 460;
+    } else if (t.surfaceType === 'wet_asphalt') {
+      surfaceMult = 0.14;
+      roadCutoff = 1100;
     }
-    this.roadNoiseFilter!.frequency.setTargetAtTime(roadCutoff + speedFrac * 400, now, 0.06);
-    this.roadNoiseGain!.gain.setTargetAtTime(speedFrac * surfaceMult, now, 0.05);
+    this.roadNoiseFilter!.frequency.setTargetAtTime(roadCutoff + speedFrac * 380, tAt, 0.06);
+    this.roadNoiseGain!.gain.setTargetAtTime(speedFrac * surfaceMult, tAt, 0.055);
 
     // 4. Stereo Wind Ambience
     const windLvl =
-      t.speedKmh > 35
-        ? Math.min(0.14, ((t.speedKmh - 35) / 140) * 0.14) * (spatial.inCockpit ? 0.65 : 1.0)
+      speedKmh > 35
+        ? Math.min(0.11, ((speedKmh - 35) / 140) * 0.11) * (spatial.inCockpit ? 0.6 : 1.0)
         : 0;
-    this.windFilter!.frequency.setTargetAtTime(360 + speedFrac * 340, now, 0.08);
-    this.windGain!.gain.setTargetAtTime(windLvl, now, 0.08);
+    this.windFilter!.frequency.setTargetAtTime(360 + speedFrac * 320, tAt, 0.08);
+    this.windGain!.gain.setTargetAtTime(windLvl, tAt, 0.08);
 
     // 5. Dual-Tone Horn
-    this.hornGain!.gain.setTargetAtTime(hornActive ? 0.22 : 0, now, 0.02);
+    this.hornGain!.gain.setTargetAtTime(hornActive ? 0.19 : 0, tAt, 0.025);
 
-    // 6. Cabin Turn Signal Relay Click (slightly right/center in cockpit)
+    // 6. Cabin Turn Signal Relay Click
     if ((t.leftSignal || t.rightSignal) && t.signalBlinkOn !== this.prevSignalBlink) {
       this.playSignalTick(t.signalBlinkOn);
     }
@@ -897,50 +875,65 @@ export class VehicleAudioEngine {
   }
 
   public playGearShift(): void {
-    if (!this.ctx || !this.masterCompressor || !this.enabled || this.ctx.state !== 'running') return;
+    if (!this.ctx || !this.masterLimiter || !this.enabled || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const pan = this.createStereoPanNode(this.ctx, this.lastSpatial.inCockpit ? -0.18 : 0);
+    pan.connect(this.masterLimiter);
 
-    // Mechanical linkage thunk
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(155, now);
+    osc.frequency.setValueAtTime(150, now);
     osc.frequency.exponentialRampToValueAtTime(48, now + 0.075);
-    g.gain.setValueAtTime(0.26, now);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.18, now + 0.005);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
-    osc.connect(g).connect(pan).connect(this.masterCompressor);
+    osc.connect(g).connect(pan);
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+      pan.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.09);
 
-    // Metallic H-gate clack
     const click = this.ctx.createOscillator();
     const cg = this.ctx.createGain();
-    click.type = 'square';
-    click.frequency.setValueAtTime(1420, now + 0.012);
+    click.type = 'triangle';
+    click.frequency.setValueAtTime(1320, now + 0.012);
     click.frequency.exponentialRampToValueAtTime(520, now + 0.036);
-    cg.gain.setValueAtTime(0.045, now + 0.012);
+    cg.gain.setValueAtTime(0.001, now + 0.012);
+    cg.gain.linearRampToValueAtTime(0.045, now + 0.015);
     cg.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
     click.connect(cg).connect(pan);
+    click.onended = () => {
+      click.disconnect();
+      cg.disconnect();
+    };
     click.start(now + 0.012);
     click.stop(now + 0.045);
   }
 
   public playBump(intensity: number): void {
-    if (!this.ctx || !this.masterCompressor || !this.enabled || this.ctx.state !== 'running') return;
+    if (!this.ctx || !this.masterLimiter || !this.enabled || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
-    const pan = this.createStereoPanNode(
-      this.ctx,
-      Math.max(-0.5, Math.min(0.5, this.lastSpatial.pan + (Math.random() - 0.5) * 0.25))
-    );
+    const panVal = Math.max(-0.5, Math.min(0.5, safeNum(this.lastSpatial.pan, 0)));
+    const pan = this.createStereoPanNode(this.ctx, panVal);
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
+    const amp = Math.min(0.24, safeNum(intensity, 0.2) * 0.24);
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(98, now);
+    osc.frequency.setValueAtTime(95, now);
     osc.frequency.exponentialRampToValueAtTime(30, now + 0.12);
-    g.gain.setValueAtTime(Math.min(0.36, intensity * 0.36), now);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.006);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
-    osc.connect(g).connect(pan).connect(this.masterCompressor);
+    osc.connect(g).connect(pan).connect(this.masterLimiter);
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+      pan.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.14);
   }
@@ -956,54 +949,66 @@ export class VehicleAudioEngine {
       return;
     }
     const t0 = this.ctx.currentTime + offsetSec;
-    const rearBoost = 0.55 + this.lastSpatial.rearAspect * 0.65;
-    const amp = 0.22 * scale * rearBoost;
+    const rearBoost = 0.55 + safeNum(this.lastSpatial.rearAspect, 0.85) * 0.55;
+    const amp = 0.14 * scale * rearBoost;
 
     const tipPan = this.createStereoPanNode(
       this.ctx,
-      Math.max(-0.85, Math.min(0.85, exhaustPan))
+      Math.max(-0.75, Math.min(0.75, exhaustPan))
     );
     tipPan.connect(this.carDistanceGain);
 
-    // Snappy exhaust crackle noise burst
+    // Snappy exhaust crackle noise burst (clean 4ms attack ramp avoids hard click)
     const nSrc = this.ctx.createBufferSource();
     nSrc.buffer = this.noiseBufferStereo;
     const nFilt = this.ctx.createBiquadFilter();
     nFilt.type = 'bandpass';
-    nFilt.frequency.setValueAtTime(750 + Math.random() * 550, t0);
-    nFilt.Q.value = 1.4;
+    nFilt.frequency.setValueAtTime(720 + Math.random() * 480, t0);
+    nFilt.Q.value = 1.3;
     const nGain = this.ctx.createGain();
-    nGain.gain.setValueAtTime(amp * 0.9, t0);
+    nGain.gain.setValueAtTime(0.001, t0);
+    nGain.gain.linearRampToValueAtTime(amp * 0.85, t0 + 0.004);
     nGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.065);
     nSrc.connect(nFilt).connect(nGain).connect(tipPan);
-    nSrc.start(t0, Math.random() * 1.4, 0.075);
+    nSrc.onended = () => {
+      nSrc.disconnect();
+      nFilt.disconnect();
+      nGain.disconnect();
+    };
+    nSrc.start(t0, Math.random() * 1.8, 0.075);
 
     // Resonant tailpipe sub-pop
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(140 + Math.random() * 60, t0);
-    osc.frequency.exponentialRampToValueAtTime(38, t0 + 0.085);
-    g.gain.setValueAtTime(amp * 0.75, t0);
-    g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.09);
+    osc.frequency.setValueAtTime(135 + Math.random() * 55, t0);
+    osc.frequency.exponentialRampToValueAtTime(38, t0 + 0.08);
+    g.gain.setValueAtTime(0.001, t0);
+    g.gain.linearRampToValueAtTime(amp * 0.75, t0 + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.085);
     osc.connect(g).connect(tipPan);
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+      tipPan.disconnect();
+    };
     osc.start(t0);
-    osc.stop(t0 + 0.095);
+    osc.stop(t0 + 0.09);
   }
 
   private playExhaustPopCluster(rpm: number): void {
-    const count = rpm > 4900 ? 3 : 2;
+    const count = rpm > 4800 ? 2 : 1;
     let delay = 0;
     for (let i = 0; i < count; i++) {
-      const tipSide = i % 2 === 0 ? -0.45 : 0.45;
-      const scale = i === 0 ? 1.0 : 0.65 + Math.random() * 0.25;
+      const tipSide = i % 2 === 0 ? -0.38 : 0.38;
+      const scale = i === 0 ? 1.0 : 0.72;
       this.playExhaustPop(scale, delay, tipSide);
-      delay += 0.065 + Math.random() * 0.085;
+      delay += 0.075 + Math.random() * 0.06;
     }
   }
 
   public playFootstep(surface: SurfaceType, sprinting: boolean): void {
-    if (!this.ctx || !this.masterCompressor || !this.enabled || this.ctx.state !== 'running') return;
+    if (!this.ctx || !this.masterLimiter || !this.enabled || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -1012,15 +1017,20 @@ export class VehicleAudioEngine {
       surface === 'gravel' || surface === 'dirt' ? 140 : surface === 'grass' ? 95 : 115;
     osc.frequency.setValueAtTime(baseFreq * (sprinting ? 1.15 : 1.0), now);
     osc.frequency.exponentialRampToValueAtTime(38, now + 0.055);
-    g.gain.setValueAtTime(sprinting ? 0.13 : 0.08, now);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(sprinting ? 0.11 : 0.07, now + 0.004);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
-    osc.connect(g).connect(this.masterCompressor);
+    osc.connect(g).connect(this.masterLimiter);
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.065);
   }
 
   public playDoorToggle(entering: boolean): void {
-    if (!this.ctx || !this.masterCompressor || !this.enabled || this.ctx.state !== 'running') return;
+    if (!this.ctx || !this.masterLimiter || !this.enabled || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const pan = this.createStereoPanNode(this.ctx, entering ? -0.35 : 0.35);
     const osc = this.ctx.createOscillator();
@@ -1028,24 +1038,36 @@ export class VehicleAudioEngine {
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(entering ? 120 : 165, now);
     osc.frequency.exponentialRampToValueAtTime(42, now + 0.11);
-    g.gain.setValueAtTime(0.24, now);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.18, now + 0.005);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-    osc.connect(g).connect(pan).connect(this.masterCompressor);
+    osc.connect(g).connect(pan).connect(this.masterLimiter);
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+      pan.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.13);
   }
 
   private playSignalTick(on: boolean): void {
-    if (!this.ctx || !this.masterCompressor || !this.enabled) return;
+    if (!this.ctx || !this.masterLimiter || !this.enabled) return;
     const now = this.ctx.currentTime;
     const pan = this.createStereoPanNode(this.ctx, this.lastSpatial.inCockpit ? 0.16 : 0);
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
-    osc.type = 'square';
+    osc.type = 'triangle';
     osc.frequency.setValueAtTime(on ? 880 : 660, now);
-    g.gain.setValueAtTime(0.04, now);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.04, now + 0.003);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.025);
-    osc.connect(g).connect(pan).connect(this.masterCompressor);
+    osc.connect(g).connect(pan).connect(this.masterLimiter);
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+      pan.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.03);
   }
