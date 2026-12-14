@@ -17,7 +17,7 @@ import {
   SimSettings,
   VehicleTelemetry,
 } from '../types/simulator';
-import { VehicleAudioEngine } from './audioEngine';
+import { AudioSpatialState, VehicleAudioEngine } from './audioEngine';
 import { buildCarVisualRig, CarVisualRig } from './carMesh';
 import { buildCharacterVisualRig, CharacterVisualRig } from './characterMesh';
 import {
@@ -65,6 +65,15 @@ const _vSkidPos = new THREE.Vector3();
 const _vSkidScale = new THREE.Vector3(1, 1, 1);
 const _vSkidZero = new THREE.Vector3(0, 0, 0);
 const _axisYSkid = new THREE.Vector3(0, 1, 0);
+const _vCamToCar = new THREE.Vector3();
+const _vCamRight = new THREE.Vector3();
+const _audioSpatial: AudioSpatialState = {
+  pan: 0,
+  distanceM: 5,
+  rearAspect: 0.85,
+  inCockpit: false,
+  lateralG: 0,
+};
 
 export interface SimulatorCallbacks {
   onTelemetry: (t: VehicleTelemetry) => void;
@@ -968,10 +977,40 @@ export class SimulatorCore {
       this.updateParticles(rawDt, telemetry);
       this.updateSkidMarks(telemetry);
       this.updateCamera(rawDt, telemetry);
+
+      const inCockpit = !this.playerOnFoot && this.cameraMode === 'cockpit';
+      if (inCockpit) {
+        _audioSpatial.pan = 0;
+        _audioSpatial.distanceM = 0.5;
+        _audioSpatial.rearAspect = 0.35;
+        _audioSpatial.inCockpit = true;
+      } else {
+        _vCamToCar.copy(_vCarPos).sub(this.camera.position);
+        const camDist = _vCamToCar.length();
+        _audioSpatial.distanceM = camDist;
+        _audioSpatial.inCockpit = false;
+        if (camDist > 0.2) {
+          _vCamToCar.divideScalar(camDist);
+          _vCamRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
+          _vForward.set(0, 0, 1).applyQuaternion(_qCarRot).normalize();
+          _audioSpatial.pan = THREE.MathUtils.clamp(_vCamToCar.dot(_vCamRight) * 1.15, -0.92, 0.92);
+          _audioSpatial.rearAspect = THREE.MathUtils.clamp(
+            (_vCamToCar.dot(_vForward) + 1) * 0.5,
+            0,
+            1
+          );
+        } else {
+          _audioSpatial.pan = 0;
+          _audioSpatial.rearAspect = 0.8;
+        }
+      }
+      _audioSpatial.lateralG = telemetry.lateralG;
+
       this.audio.update(
         telemetry,
         !this.playerOnFoot && this.inputs.horn,
-        this.physics.lastImpactImpulse
+        this.physics.lastImpactImpulse,
+        _audioSpatial
       );
 
       // Throttle React HUD updates to ~30 Hz for crisp pedal decay & mobile speed
