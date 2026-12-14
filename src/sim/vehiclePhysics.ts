@@ -37,6 +37,7 @@ export interface WheelTelemetry {
 
 export interface TrafficColliderHandle {
   body: RAPIER.RigidBody;
+  collider: RAPIER.Collider;
 }
 
 const CAR_MASS = 1420;
@@ -243,15 +244,37 @@ export class VehiclePhysicsEngine {
     return this.world.createCollider(desc);
   }
 
-  public createKinematicTrafficBody(x: number, y: number, z: number): RAPIER.RigidBody {
-    const bodyDesc = RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, y, z);
+  public createDynamicTrafficBody(
+    x: number,
+    y: number,
+    z: number,
+    massKg = 1150,
+    halfHeight = 0.50
+  ): TrafficColliderHandle {
+    const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(x, y, z)
+      .setLinearDamping(0.45)
+      .setAngularDamping(2.0)
+      .setCanSleep(false);
     const body = this.world.createRigidBody(bodyDesc);
-    const colDesc = RAPIER.ColliderDesc.cuboid(0.92, 0.55, 2.2)
-      .setTranslation(0, 0.55, 0)
-      .setFriction(0.4)
-      .setRestitution(0.2);
-    this.world.createCollider(colDesc, body);
-    return body;
+    body.setEnabledRotations(false, true, false, true);
+    const colDesc = RAPIER.ColliderDesc.cuboid(0.90, halfHeight, 2.18)
+      .setTranslation(0, halfHeight, 0)
+      .setMass(massKg)
+      .setFriction(0.14)
+      .setRestitution(0.16);
+    const collider = this.world.createCollider(colDesc, body);
+    return { body, collider };
+  }
+
+  public isTouchingPlayerChassis(otherCollider: RAPIER.Collider): boolean {
+    let touching = false;
+    this.world.contactPair(this.chassisCollider, otherCollider, (manifold) => {
+      if (manifold.numSolverContacts() > 0 || manifold.numContacts() > 0) {
+        touching = true;
+      }
+    });
+    return touching;
   }
 
   public shiftGear(target: GearState, clutchPedal: number, brakePedal: number): boolean {

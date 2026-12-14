@@ -38,6 +38,7 @@ import { VehiclePhysicsEngine } from './vehiclePhysics';
 export interface TrafficCar {
   mesh: THREE.Group;
   body: RAPIER.RigidBody;
+  collider: RAPIER.Collider;
   wheels: THREE.Mesh[];
   progress: number;
   speedMs: number;
@@ -48,6 +49,10 @@ export interface TrafficCar {
   headingX: number;
   headingZ: number;
   wheelRadius: number;
+  stunTimer: number;
+  lastCmdVx: number;
+  lastCmdVz: number;
+  inLimbo: boolean;
 }
 
 export interface WorldController {
@@ -2119,12 +2124,15 @@ export function buildOpenWorld(
     }
 
     trafficGroup.add(cg);
-    const body = physics.createKinematicTrafficBody(0, -50, 0);
+    const massKg = isSuv ? 1280 : isCoupe ? 1050 : 1150;
+    const halfH = isSuv ? 0.58 : 0.50;
+    const { body, collider } = physics.createDynamicTrafficBody(0, -50, 0, massKg, halfH);
     const loopLen =
       spec.loopIndex >= 0 ? cityLoops[spec.loopIndex].totalLength : 1480;
     trafficCars.push({
       mesh: cg,
       body,
+      collider,
       wheels: carWheels,
       progress: spec.initFrac,
       speedMs: spec.speedMs,
@@ -2135,6 +2143,10 @@ export function buildOpenWorld(
       headingX: 0,
       headingZ: 1,
       wheelRadius: isSuv ? 0.38 : 0.34,
+      stunTimer: 0,
+      lastCmdVx: 0,
+      lastCmdVz: 0,
+      inLimbo: true,
     });
   }
 
@@ -2308,6 +2320,99 @@ export function buildOpenWorld(
     };
   };
 
+  const normalizeAngle = (a: number) => {
+    let ang = a;
+    while (ang > Math.PI) ang -= Math.PI * 2;
+    while (ang < -Math.PI) ang += Math.PI * 2;
+    return ang;
+  };
+
+  const findNearestDistOnLoop = (loop: CityLoop, px: number, pz: number): number => {
+    const pts = loop.pts;
+    const cum = loop.cumDist;
+    let bestDistSq = Infinity;
+    let bestMeters = 0;
+    for (let k = 0; k < pts.length; k++) {
+      const a = pts[k];
+      const b = pts[(k + 1) % pts.length];
+      const abx = b[0] - a[0];
+      const abz = b[1] - a[1];
+      const lenSq = abx * abx + abz * abz;
+      const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((px - a[0]) * abx + (pz - a[1]) * abz) / lenSq)) : 0;
+      const cx = a[0] + abx * t;
+      const cz = a[1] + abz * t;
+      const dSq = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestMeters = cum[k] + t * Math.sqrt(lenSq);
+      }
+    }
+    return bestMeters;
+  };
+
+  const findNearestHighwayProgress = (px: number, pz: number, laneOffset: number): number => {
+    const samples = 48;
+    let bestProg = 0;
+    let bestSq = Infinity;
+    for (let k = 0; k < samples; k++) {
+      const prog = k / samples;
+      const pt = sampleHighway(prog, laneOffset);
+      const dSq = (px - pt.x) * (px - pt.x) + (pz - pt.z) * (pz - pt.z);
+      if (dSq < bestSq) {
+        bestSq = dSq;
+        bestProg = prog;
+      }
+    }
+    const step = 1 / samples;
+    for (let s = -4; s <= 4; s++) {
+      const prog = (bestProg + s * step * 0.25 + 1) % 1;
+      const pt = sampleHighway(prog, laneOffset);
+      const dSq = (px - pt.x) * (px - pt.x) + (pz - pt.z) * (pz - pt.z);
+      if (dSq < bestSq) {
+        bestSq = dSq;
+        bestProg = prog;
+      }
+    }
+    return bestProg;
+  };
+
+  const placeCarOnRoute = (car: TrafficCar) => {
+    let px = 0;
+    let pz = 0;
+    let yaw = 0;
+    if (car.loopIndex >= 0) {
+      const loop = cityLoops[car.loopIndex];
+      const pNow = sampleCityLoop(loop, car.distMeters);
+      px = pNow.x;
+      pz = pNow.z;
+      yaw = pNow.yaw;
+      car.headingX = pNow.dx;
+      car.headingZ = pNow.dz;
+    } else {
+      const dir = car.laneOffset < 0 ? 1 : -1;
+      const pNow = sampleHighway(car.progress, car.laneOffset);
+      const pAhead = sampleHighway((car.progress + dir * 0.004 + 1) % 1, car.laneOffset);
+      px = pNow.x;
+      pz = pNow.z;
+      yaw = Math.atan2(pAhead.x - pNow.x, pAhead.z - pNow.z);
+      car.headingX = Math.sin(yaw);
+      car.headingZ = Math.cos(yaw);
+    }
+    const y = getTerrainHeight(px, pz) + 0.02;
+    const halfY = yaw * 0.5;
+    car.body.setGravityScale(1, true);
+    car.body.setTranslation({ x: px, y, z: pz }, true);
+    car.body.setRotation({ x: 0, y: Math.sin(halfY), z: 0, w: Math.cos(halfY) }, true);
+    car.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    car.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    car.stunTimer = 0;
+    car.lastCmdVx = 0;
+    car.lastCmdVz = 0;
+    car.inLimbo = false;
+    car.mesh.position.set(px, y, pz);
+    car.mesh.rotation.set(0, yaw, 0);
+  };
+
   const updateTraffic = (dt: number, enabled: boolean, playerPos?: THREE.Vector3) => {
     trafficGroup.visible = enabled;
     const hwCircumference = 1480;
@@ -2315,134 +2420,202 @@ export function buildOpenWorld(
     for (let idx = 0; idx < trafficCars.length; idx++) {
       const car = trafficCars[idx];
       if (!enabled) {
-        car.body.setNextKinematicTranslation({ x: 0, y: -80, z: 0 });
+        if (!car.inLimbo) {
+          car.body.setGravityScale(0, true);
+          car.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+          car.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+          car.body.setTranslation({ x: 0, y: -80, z: 0 }, true);
+          car.inLimbo = true;
+        }
         continue;
       }
 
-      let targetSpeed = car.speedMs;
+      if (car.inLimbo || dt <= 0) {
+        placeCarOnRoute(car);
+        continue;
+      }
 
-      if (car.loopIndex >= 0) {
-        const curX = car.mesh.position.x;
-        const curZ = car.mesh.position.z;
-        const dx = car.headingX;
-        const dz = car.headingZ;
+      const p = car.body.translation();
+      const r = car.body.rotation();
+      const v = car.body.linvel();
+      const curYaw = Math.atan2(2 * r.y * r.w, 1 - 2 * r.y * r.y);
+      const curFwdX = Math.sin(curYaw);
+      const curFwdZ = Math.cos(curYaw);
+      const curRightX = -curFwdZ;
+      const curRightZ = curFwdX;
 
-        // 1. Obey Intersection Traffic Lights along straight approaches
-        const isAxisAligned = Math.abs(dx) > 0.94 || Math.abs(dz) > 0.94;
-        if (isAxisAligned) {
-          const axis: 'ns' | 'ew' = Math.abs(dz) > 0.9 ? 'ns' : 'ew';
-          for (let ti = 0; ti < trafficIntersections.length; ti++) {
-            const [ix, iz] = trafficIntersections[ti];
-            const vx = ix - curX;
-            const vz = iz - curZ;
-            const ahead = vx * dx + vz * dz;
-            if (ahead < 7.6 || ahead > 24) continue;
-            const lat = Math.abs(vx * -dz + vz * dx);
-            if (lat > 4.2) continue;
+      // Safety respawn if knocked out of world bounds
+      const groundY = getTerrainHeight(p.x, p.z);
+      if (
+        p.y < groundY - 2.5 ||
+        Math.abs(p.x) > HALF_WORLD - 6 ||
+        Math.abs(p.z) > HALF_WORLD - 6
+      ) {
+        placeCarOnRoute(car);
+        continue;
+      }
 
-            const groupIdx = Math.abs(Math.round(ix / 60) + Math.round(iz / 60)) % 2;
-            const state = signalGroupStates[groupIdx][axis];
-            if (state !== 'green') {
-              const gap = ahead - 10.6;
-              if (gap <= 0) {
-                targetSpeed = 0;
-              } else {
-                targetSpeed = Math.min(targetSpeed, car.speedMs * Math.min(1, gap / 12));
+      // Detect player bump/push or hard collision impulse so AI car yields and rolls dynamically
+      const touchingPlayer = physics.isTouchingPlayerChassis(car.collider);
+      const impactDv = Math.hypot(v.x - car.lastCmdVx, v.z - car.lastCmdVz);
+      if (touchingPlayer) {
+        car.stunTimer = Math.max(car.stunTimer, 1.55);
+      } else if (impactDv > 1.25) {
+        car.stunTimer = Math.max(car.stunTimer, 1.85);
+      }
+
+      const fwdSpeed = v.x * curFwdX + v.z * curFwdZ;
+
+      if (car.stunTimer > 0) {
+        car.stunTimer = Math.max(0, car.stunTimer - dt);
+        car.lastCmdVx = v.x;
+        car.lastCmdVz = v.z;
+        car.currentSpeedMs = Math.max(0, fwdSpeed);
+      } else {
+        // Active AI route tracking & steering
+        let routeX = p.x;
+        let routeZ = p.z;
+        let targetX = p.x;
+        let targetZ = p.z;
+
+        if (car.loopIndex >= 0) {
+          const loop = cityLoops[car.loopIndex];
+          let pRoute = sampleCityLoop(loop, car.distMeters);
+          const distOff = Math.hypot(p.x - pRoute.x, p.z - pRoute.z);
+          if (distOff > 7.5) {
+            car.distMeters = findNearestDistOnLoop(loop, p.x, p.z);
+            pRoute = sampleCityLoop(loop, car.distMeters);
+          }
+          routeX = pRoute.x;
+          routeZ = pRoute.z;
+          const pLook = sampleCityLoop(loop, car.distMeters + 7.2);
+          targetX = pLook.x;
+          targetZ = pLook.z;
+        } else {
+          const dir = car.laneOffset < 0 ? 1 : -1;
+          let pRoute = sampleHighway(car.progress, car.laneOffset);
+          const distOff = Math.hypot(p.x - pRoute.x, p.z - pRoute.z);
+          if (distOff > 9.5) {
+            car.progress = findNearestHighwayProgress(p.x, p.z, car.laneOffset);
+            pRoute = sampleHighway(car.progress, car.laneOffset);
+          }
+          routeX = pRoute.x;
+          routeZ = pRoute.z;
+          const pLook = sampleHighway((car.progress + dir * (8.5 / hwCircumference) + 1) % 1, car.laneOffset);
+          targetX = pLook.x;
+          targetZ = pLook.z;
+        }
+
+        const desiredYaw = Math.atan2(targetX - p.x, targetZ - p.z);
+        const yawErr = normalizeAngle(desiredYaw - curYaw);
+
+        let targetSpeed = car.speedMs;
+        if (Math.abs(yawErr) > 0.28) {
+          targetSpeed = Math.min(targetSpeed, 7.2);
+        }
+
+        if (car.loopIndex >= 0) {
+          // 1. Obey Intersection Traffic Lights along straight approaches
+          const isAxisAligned = Math.abs(curFwdX) > 0.92 || Math.abs(curFwdZ) > 0.92;
+          if (isAxisAligned) {
+            const axis: 'ns' | 'ew' = Math.abs(curFwdZ) > 0.9 ? 'ns' : 'ew';
+            for (let ti = 0; ti < trafficIntersections.length; ti++) {
+              const [ix, iz] = trafficIntersections[ti];
+              const vx = ix - p.x;
+              const vz = iz - p.z;
+              const ahead = vx * curFwdX + vz * curFwdZ;
+              if (ahead < 7.6 || ahead > 24) continue;
+              const lat = Math.abs(vx * -curFwdZ + vz * curFwdX);
+              if (lat > 4.2) continue;
+
+              const groupIdx = Math.abs(Math.round(ix / 60) + Math.round(iz / 60)) % 2;
+              const state = signalGroupStates[groupIdx][axis];
+              if (state !== 'green') {
+                const gap = ahead - 10.6;
+                targetSpeed =
+                  gap <= 0 ? 0 : Math.min(targetSpeed, car.speedMs * Math.min(1, gap / 12));
+              }
+            }
+          }
+
+          // 2. Yield to other traffic vehicles ahead in lane
+          for (let j = 0; j < trafficCars.length; j++) {
+            if (j === idx) continue;
+            const op = trafficCars[j].body.translation();
+            const vx = op.x - p.x;
+            const vz = op.z - p.z;
+            const ahead = vx * curFwdX + vz * curFwdZ;
+            if (ahead <= 0 || ahead > 13.5) continue;
+            const lat = Math.abs(vx * -curFwdZ + vz * curFwdX);
+            if (lat > 2.3) continue;
+            const gap = ahead - 6.8;
+            targetSpeed = gap <= 0 ? 0 : Math.min(targetSpeed, car.speedMs * (gap / 6.7));
+          }
+
+          // 3. Yield politely behind player car if player is stopped ahead in lane
+          if (playerPos) {
+            const vx = playerPos.x - p.x;
+            const vz = playerPos.z - p.z;
+            const ahead = vx * curFwdX + vz * curFwdZ;
+            if (ahead > 4.8 && ahead < 13.0) {
+              const lat = Math.abs(vx * -curFwdZ + vz * curFwdX);
+              if (lat < 2.35) {
+                const gap = ahead - 6.8;
+                targetSpeed = gap <= 0 ? 0 : Math.min(targetSpeed, car.speedMs * (gap / 6.2));
               }
             }
           }
         }
 
-        // 2. Yield to other traffic vehicles ahead in lane
-        for (let j = 0; j < trafficCars.length; j++) {
-          if (j === idx) continue;
-          const other = trafficCars[j];
-          const vx = other.mesh.position.x - curX;
-          const vz = other.mesh.position.z - curZ;
-          const ahead = vx * dx + vz * dz;
-          if (ahead <= 0 || ahead > 13.5) continue;
-          const lat = Math.abs(vx * -dz + vz * dx);
-          if (lat > 2.2) continue;
-          const gap = ahead - 6.8;
-          if (gap <= 0) {
-            targetSpeed = 0;
-          } else {
-            targetSpeed = Math.min(targetSpeed, car.speedMs * (gap / 6.7));
-          }
-        }
-
-        // 3. Yield politely behind player car if player is stopped in lane
-        if (playerPos) {
-          const vx = playerPos.x - curX;
-          const vz = playerPos.z - curZ;
-          const ahead = vx * dx + vz * dz;
-          if (ahead > 0 && ahead < 13.0) {
-            const lat = Math.abs(vx * -dz + vz * dx);
-            if (lat < 2.35) {
-              const gap = ahead - 6.6;
-              targetSpeed = gap <= 0 ? 0 : Math.min(targetSpeed, car.speedMs * (gap / 6.4));
-            }
-          }
-        }
-
         // Smooth acceleration / braking
-        const accelRate = targetSpeed < car.currentSpeedMs ? 11.5 : 5.2;
+        const accelRate = targetSpeed < car.currentSpeedMs ? 10.5 : 5.0;
         if (car.currentSpeedMs < targetSpeed) {
           car.currentSpeedMs = Math.min(targetSpeed, car.currentSpeedMs + accelRate * dt);
         } else {
           car.currentSpeedMs = Math.max(targetSpeed, car.currentSpeedMs - accelRate * dt);
         }
 
-        const loop = cityLoops[car.loopIndex];
-        car.distMeters = (car.distMeters + car.currentSpeedMs * dt) % loop.totalLength;
-        const pNow = sampleCityLoop(loop, car.distMeters);
-        const y = getTerrainHeight(pNow.x, pNow.z);
-
-        car.headingX = pNow.dx;
-        car.headingZ = pNow.dz;
-        car.mesh.position.set(pNow.x, y, pNow.z);
-        car.mesh.rotation.set(0, pNow.yaw, 0);
-
-        const spinDelta = (car.currentSpeedMs / car.wheelRadius) * dt;
-        for (const w of car.wheels) {
-          w.rotation.x += spinDelta;
+        // Advance route progress synced with actual physical motion so blocked cars don't drift ahead
+        const distToRoute = Math.hypot(routeX - p.x, routeZ - p.z);
+        if (distToRoute < 7.0) {
+          const advanceSpeed = Math.max(0, Math.min(car.currentSpeedMs, Math.max(0, fwdSpeed) + 1.8));
+          if (car.loopIndex >= 0) {
+            const loop = cityLoops[car.loopIndex];
+            car.distMeters = (car.distMeters + advanceSpeed * dt) % loop.totalLength;
+          } else {
+            const dir = car.laneOffset < 0 ? 1 : -1;
+            car.progress = (car.progress + (dir * advanceSpeed * dt) / hwCircumference + 1) % 1;
+          }
         }
 
-        const halfY = pNow.yaw * 0.5;
-        car.body.setNextKinematicTranslation({ x: pNow.x, y, z: pNow.z });
-        car.body.setNextKinematicRotation({
-          x: 0,
-          y: Math.sin(halfY),
-          z: 0,
-          w: Math.cos(halfY),
-        });
-      } else {
-        // Outer Highway Loop (right-hand driving lanes)
-        const dir = car.laneOffset < 0 ? 1 : -1;
-        car.progress = (car.progress + (dir * car.speedMs * dt) / hwCircumference + 1) % 1;
-        const pNow = sampleHighway(car.progress, car.laneOffset);
-        const pAhead = sampleHighway((car.progress + dir * 0.004 + 1) % 1, car.laneOffset);
-        const y = getTerrainHeight(pNow.x, pNow.z);
-        const yaw = Math.atan2(pAhead.x - pNow.x, pAhead.z - pNow.z);
+        // Apply bounded tire traction (strong lateral grip, moderate pushable longitudinal grip)
+        const latVel = v.x * curRightX + v.z * curRightZ;
+        const maxLongDv = (targetSpeed < 0.2 ? 6.0 : 9.0) * dt;
+        const newFwdVel =
+          fwdSpeed + Math.max(-maxLongDv, Math.min(maxLongDv, car.currentSpeedMs - fwdSpeed));
+        const maxLatDv = 18.0 * dt;
+        const newLatVel = latVel - Math.max(-maxLatDv, Math.min(maxLatDv, latVel));
 
-        car.headingX = Math.sin(yaw);
-        car.headingZ = Math.cos(yaw);
-        car.mesh.position.set(pNow.x, y, pNow.z);
-        car.mesh.rotation.set(0, yaw, 0);
+        const newVx = curFwdX * newFwdVel + curRightX * newLatVel;
+        const newVz = curFwdZ * newFwdVel + curRightZ * newLatVel;
+        car.body.setLinvel({ x: newVx, y: v.y, z: newVz }, true);
+        car.body.setAngvel(
+          { x: 0, y: Math.max(-2.8, Math.min(2.8, yawErr * 5.0)), z: 0 },
+          true
+        );
+        car.lastCmdVx = newVx;
+        car.lastCmdVz = newVz;
+      }
 
-        const spinDelta = (car.speedMs / car.wheelRadius) * dt;
-        for (const w of car.wheels) {
-          w.rotation.x += spinDelta;
-        }
+      // Sync visual transform & wheel rotation directly to dynamic physics body
+      car.headingX = curFwdX;
+      car.headingZ = curFwdZ;
+      car.mesh.position.set(p.x, p.y, p.z);
+      car.mesh.quaternion.set(r.x, r.y, r.z, r.w);
 
-        const halfY = yaw * 0.5;
-        car.body.setNextKinematicTranslation({ x: pNow.x, y, z: pNow.z });
-        car.body.setNextKinematicRotation({
-          x: 0,
-          y: Math.sin(halfY),
-          z: 0,
-          w: Math.cos(halfY),
-        });
+      const spinDelta = (fwdSpeed / car.wheelRadius) * dt;
+      for (const w of car.wheels) {
+        w.rotation.x += spinDelta;
       }
     }
   };
