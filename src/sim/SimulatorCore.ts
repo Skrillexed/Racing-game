@@ -1,6 +1,10 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {
   CameraMode,
   ControlInputs,
@@ -9,11 +13,13 @@ import {
   GearState,
   GraphicsPreset,
   ModelNodeInfo,
+  OnFootInputs,
   SimSettings,
   VehicleTelemetry,
 } from '../types/simulator';
 import { VehicleAudioEngine } from './audioEngine';
 import { buildCarVisualRig, CarVisualRig } from './carMesh';
+import { buildCharacterVisualRig, CharacterVisualRig } from './characterMesh';
 import {
   bundleToStagedInputs,
   disposeObject3D,
@@ -31,9 +37,17 @@ import {
   loadEngineSoundFromDb,
   saveEngineSoundConfig,
 } from './soundStorage';
-import { getTerrainHeight } from './terrain';
+import { getSurfaceTypeAt, getTerrainHeight, HALF_WORLD } from './terrain';
 import { VehiclePhysicsEngine } from './vehiclePhysics';
 import { buildOpenWorld, WorldController } from './worldBuilder';
+
+export interface RadarState {
+  carX: number;
+  carZ: number;
+  carYawRad: number;
+  parkedCar?: { x: number; z: number };
+  traffic: { x: number; z: number }[];
+}
 
 const _vCarPos = new THREE.Vector3();
 const _qCarRot = new THREE.Quaternion();
@@ -41,7 +55,16 @@ const _vForward = new THREE.Vector3();
 const _vCamTarget = new THREE.Vector3();
 const _vDesiredCamPos = new THREE.Vector3();
 const _vLookAt = new THREE.Vector3();
-const _mWorld = new THREE.Matrix4();
+const _vUpOffset = new THREE.Vector3(0, 2.35, 0);
+const _vLookOffset = new THREE.Vector3(0, 0.95, 0);
+const _vRightVec = new THREE.Vector3();
+const _vLocalLook = new THREE.Vector3();
+const _mSkid = new THREE.Matrix4();
+const _qSkid = new THREE.Quaternion();
+const _vSkidPos = new THREE.Vector3();
+const _vSkidScale = new THREE.Vector3(1, 1, 1);
+const _vSkidZero = new THREE.Vector3(0, 0, 0);
+const _axisYSkid = new THREE.Vector3(0, 1, 0);
 
 export interface SimulatorCallbacks {
   onTelemetry: (t: VehicleTelemetry) => void;
@@ -59,6 +82,7 @@ export class SimulatorCore {
   private camera!: THREE.PerspectiveCamera;
   private physics!: VehiclePhysicsEngine;
   private carRig!: CarVisualRig;
+  private characterRig!: CharacterVisualRig;
   private worldCtrl!: WorldController;
   public audio: VehicleAudioEngine;
 
@@ -73,6 +97,7 @@ export class SimulatorCore {
   private signalBlinkOn = false;
 
   public cameraMode: CameraMode = 'chase';
+  public playerOnFoot = false;
   public settings: SimSettings;
   public inputs: ControlInputs = {
     throttle: 0,
@@ -83,11 +108,29 @@ export class SimulatorCore {
     steeringFromWheel: false,
     horn: false,
   };
+  public onFootInputs: OnFootInputs = {
+    moveX: 0,
+    moveZ: 0,
+    sprint: false,
+    jump: false,
+  };
   public lights = {
     headlights: 'off' as 'off' | 'low' | 'high',
     leftSignal: false,
     rightSignal: false,
   };
+
+  // Character state
+  private charPos = new THREE.Vector3();
+  private charVel = new THREE.Vector3();
+  private charVelY = 0;
+  private charYaw = 0;
+  private charGrounded = true;
+  private charCamYaw = 0;
+  private charCamPitch = 0.24;
+  private charCamDist = 3.8;
+  private charRay!: RAPIER.Ray;
+  private exitHintTimer = 0;
 
   // Camera state
   private smoothCamPos = new THREE.Vector3(0, 4, -28);
@@ -96,12 +139,28 @@ export class SimulatorCore {
   private freePitch = 0.28;
   private freeDist = 7.5;
 
+  // GPU Post-Processing (Bloom for lights & sky sun glow)
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private useComposer = false;
+
   // Tire Smoke / Dust Particles (Ring buffer)
-  private particleCount = 90;
+  private particleCount = 110;
   private particlePos!: Float32Array;
   private particleLife!: Float32Array;
   private particlePoints!: THREE.Points;
   private particleCursor = 0;
+
+  // Persistent Tire Skid Marks (Ring-buffered InstancedMesh)
+  private skidCount = 360;
+  private skidMesh!: THREE.InstancedMesh;
+  private skidCursor = 0;
+  private lastSkidPos = [
+    new THREE.Vector3(0, -999, 0),
+    new THREE.Vector3(0, -999, 0),
+    new THREE.Vector3(0, -999, 0),
+    new THREE.Vector3(0, -999, 0),
+  ];
 
   // Active Custom 3D Vehicle Model State
   private customSourceRoot: THREE.Group | null = null;
@@ -181,9 +240,21 @@ export class SimulatorCore {
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.worldCtrl = buildOpenWorld(this.scene, this.physics, maxAniso, this.isSoftwareGl);
-    this.carRig = buildCarVisualRig(this.scene, this.isSoftwareGl);
+    this.carRig = buildCarVisualRig(
+      this.scene,
+      this.isSoftwareGl,
+      this.settings.carColor ?? '#c81e1e'
+    );
+    this.characterRig = buildCharacterVisualRig(
+      this.scene,
+      this.isSoftwareGl,
+      this.settings.carColor ?? '#c81e1e'
+    );
+    this.charRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
 
     this.initParticles();
+    this.initSkidMarks();
+    this.initPostProcessing(width, height);
     this.applyGraphicsPreset(this.settings.graphicsPreset);
 
     if (!this.isSoftwareGl) {
@@ -282,6 +353,48 @@ export class SimulatorCore {
     this.scene.add(this.particlePoints);
   }
 
+  private initSkidMarks(): void {
+    const geo = new THREE.PlaneGeometry(0.28, 0.72);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x0b0d12,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    this.skidMesh = new THREE.InstancedMesh(geo, mat, this.skidCount);
+    this.skidMesh.frustumCulled = false;
+    _vSkidPos.set(0, -999, 0);
+    _qSkid.identity();
+    _mSkid.compose(_vSkidPos, _qSkid, _vSkidZero);
+    for (let i = 0; i < this.skidCount; i++) {
+      this.skidMesh.setMatrixAt(i, _mSkid);
+    }
+    this.skidMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.skidMesh);
+  }
+
+  private initPostProcessing(width: number, height: number): void {
+    if (this.isSoftwareGl) return;
+    const composer = new EffectComposer(this.renderer);
+    composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    composer.setSize(width, height);
+    composer.addPass(new RenderPass(this.scene, this.camera));
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(width, height),
+      0.24,
+      0.45,
+      0.96
+    );
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
+    this.composer = composer;
+    this.bloomPass = bloomPass;
+  }
+
   public applyGraphicsPreset(preset: GraphicsPreset): void {
     this.settings.graphicsPreset = preset;
     if (!this.renderer) return;
@@ -322,14 +435,30 @@ export class SimulatorCore {
     this.worldCtrl.sunLight.castShadow = shadows;
     this.camera.far = farPlane;
     this.camera.updateProjectionMatrix();
+
+    this.useComposer =
+      !this.isSoftwareGl &&
+      Boolean(this.composer) &&
+      (preset === 'high' || preset === 'ultra');
+    if (this.composer) {
+      this.composer.setPixelRatio(Math.min(ratio, 1.5));
+      const w = Math.max(1, this.container.clientWidth);
+      const h = Math.max(1, this.container.clientHeight);
+      this.composer.setSize(w, h);
+    }
   }
 
   public updateSettings(next: SimSettings): void {
     const presetChanged = next.graphicsPreset !== this.settings.graphicsPreset;
+    const colorChanged = next.carColor !== this.settings.carColor;
     this.settings = { ...next };
     this.audio.setSettings(next.audioEnabled, next.audioVolume);
     if (presetChanged) {
       this.applyGraphicsPreset(next.graphicsPreset);
+    }
+    if (colorChanged && next.carColor) {
+      this.carRig.setPaintColor(next.carColor);
+      this.characterRig?.setAccentColor(next.carColor);
     }
   }
 
@@ -355,12 +484,102 @@ export class SimulatorCore {
   }
 
   public orbitFreeLook(deltaX: number, deltaY: number): void {
+    if (this.playerOnFoot) {
+      this.charCamYaw -= deltaX * 0.0065;
+      this.charCamPitch = THREE.MathUtils.clamp(this.charCamPitch + deltaY * 0.0055, -0.15, 0.95);
+      return;
+    }
     this.freeYaw -= deltaX * 0.007;
     this.freePitch = THREE.MathUtils.clamp(this.freePitch + deltaY * 0.006, 0.06, 1.15);
   }
 
   public zoomFreeLook(delta: number): void {
+    if (this.playerOnFoot) {
+      this.charCamDist = THREE.MathUtils.clamp(this.charCamDist + delta * 0.006, 2.2, 7.5);
+      return;
+    }
     this.freeDist = THREE.MathUtils.clamp(this.freeDist + delta * 0.01, 4.2, 18.0);
+  }
+
+  public toggleExitEnterVehicle(): boolean {
+    if (!this.physics || !this.characterRig) return false;
+    this.audio.unlock();
+
+    const pos = this.physics.chassisBody.translation();
+    const rot = this.physics.chassisBody.rotation();
+    _qCarRot.set(rot.x, rot.y, rot.z, rot.w);
+
+    if (!this.playerOnFoot) {
+      const lin = this.physics.chassisBody.linvel();
+      const speedMs = Math.hypot(lin.x, lin.y, lin.z);
+      if (speedMs > 3.2) {
+        this.exitHintTimer = 2.0;
+        return false;
+      }
+
+      // Clear active driving controls safely
+      this.inputs.throttle = 0;
+      this.inputs.brake = 0;
+      this.inputs.steeringTarget = 0;
+      this.inputs.steeringFromWheel = false;
+      this.inputs.horn = false;
+
+      // Spawn driver beside left (driver) door
+      _vRightVec.set(1.65, 0, -0.1).applyQuaternion(_qCarRot);
+      let spawnX = pos.x + _vRightVec.x;
+      let spawnZ = pos.z + _vRightVec.z;
+      spawnX = THREE.MathUtils.clamp(spawnX, -HALF_WORLD + 12, HALF_WORLD - 12);
+      spawnZ = THREE.MathUtils.clamp(spawnZ, -HALF_WORLD + 12, HALF_WORLD - 12);
+      const groundH = getTerrainHeight(spawnX, spawnZ);
+
+      _vForward.set(0, 0, 1).applyQuaternion(_qCarRot);
+      const carYaw = Math.atan2(_vForward.x, _vForward.z);
+
+      this.charPos.set(spawnX, groundH, spawnZ);
+      this.charVel.set(0, 0, 0);
+      this.charVelY = 0;
+      this.charGrounded = true;
+      this.charYaw = carYaw;
+      this.charCamYaw = carYaw;
+      this.charCamPitch = 0.24;
+      this.onFootInputs = { moveX: 0, moveZ: 0, sprint: false, jump: false };
+
+      this.characterRig.root.position.copy(this.charPos);
+      this.characterRig.root.rotation.y = this.charYaw;
+      this.characterRig.setVisible(true);
+      this.playerOnFoot = true;
+
+      this.camera.fov = 62;
+      this.camera.updateProjectionMatrix();
+
+      const camFwdX = Math.sin(this.charCamYaw);
+      const camFwdZ = Math.cos(this.charCamYaw);
+      this.smoothCamPos.set(
+        this.charPos.x - camFwdX * this.charCamDist,
+        this.charPos.y + 2.1,
+        this.charPos.z - camFwdZ * this.charCamDist
+      );
+      this.smoothLookAt.set(
+        this.charPos.x + camFwdX * 1.4,
+        this.charPos.y + 1.35,
+        this.charPos.z + camFwdZ * 1.4
+      );
+      this.audio.playDoorToggle(false);
+      return true;
+    }
+
+    // Attempting to enter car
+    const distToCar = Math.hypot(this.charPos.x - pos.x, this.charPos.z - pos.z);
+    if (distToCar > 4.5) {
+      return false;
+    }
+
+    this.playerOnFoot = false;
+    this.characterRig.setVisible(false);
+    this.onFootInputs = { moveX: 0, moveZ: 0, sprint: false, jump: false };
+    this.setCameraMode(this.cameraMode);
+    this.audio.playDoorToggle(true);
+    return true;
   }
 
   public shiftGear(gear: GearState): boolean {
@@ -404,9 +623,60 @@ export class SimulatorCore {
     }
   }
 
-  public resetVehicle(): void {
-    this.physics.resetVehicle();
+  public resetVehicle(x?: number, z?: number, yawRad?: number): void {
+    if (this.playerOnFoot) {
+      this.playerOnFoot = false;
+      this.characterRig?.setVisible(false);
+      this.onFootInputs = { moveX: 0, moveZ: 0, sprint: false, jump: false };
+      this.setCameraMode(this.cameraMode);
+    }
+    this.physics.resetVehicle(x, z, yawRad);
+    const pos = this.physics.chassisBody.translation();
+    const rot = this.physics.chassisBody.rotation();
+    _qCarRot.set(rot.x, rot.y, rot.z, rot.w);
+    _vForward.set(0, 0, 1).applyQuaternion(_qCarRot);
+    _vForward.y = 0;
+    if (_vForward.lengthSq() < 0.001) _vForward.set(0, 0, 1);
+    _vForward.normalize();
+
+    this.smoothCamPos.set(
+      pos.x - _vForward.x * 6.8,
+      pos.y + 2.6,
+      pos.z - _vForward.z * 6.8
+    );
+    this.smoothLookAt.set(
+      pos.x + _vForward.x * 2.5,
+      pos.y + 0.9,
+      pos.z + _vForward.z * 2.5
+    );
     this.audio.playGearShift();
+  }
+
+  public getRadarState(): RadarState {
+    if (!this.physics || !this.worldCtrl) {
+      return { carX: 0, carZ: -20, carYawRad: 0, traffic: [] };
+    }
+    const pos = this.physics.chassisBody.translation();
+    const rot = this.physics.chassisBody.rotation();
+    _qCarRot.set(rot.x, rot.y, rot.z, rot.w);
+    _vForward.set(0, 0, 1).applyQuaternion(_qCarRot);
+    const carYaw = Math.atan2(_vForward.x, _vForward.z);
+    const traffic: { x: number; z: number }[] = [];
+    if (this.settings.trafficEnabled) {
+      for (const tc of this.worldCtrl.trafficCars) {
+        traffic.push({ x: tc.mesh.position.x, z: tc.mesh.position.z });
+      }
+    }
+    if (this.playerOnFoot) {
+      return {
+        carX: this.charPos.x,
+        carZ: this.charPos.z,
+        carYawRad: this.charCamYaw,
+        parkedCar: { x: pos.x, z: pos.z },
+        traffic,
+      };
+    }
+    return { carX: pos.x, carZ: pos.z, carYawRad: carYaw, traffic };
   }
 
   public refuel(): void {
@@ -501,6 +771,12 @@ export class SimulatorCore {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    if (this.composer) {
+      this.composer.setSize(w, h);
+    }
+    if (this.bloomPass) {
+      this.bloomPass.setSize(w, h);
+    }
   };
 
   private scheduleNextTick(): void {
@@ -596,11 +872,42 @@ export class SimulatorCore {
         this.settings.timeOfDayHours
       );
 
-      this.carRig.updateFromTelemetry(telemetry, rawDt, this.cameraMode === 'cockpit');
-      this.worldCtrl.updateDayNight(this.settings.timeOfDayHours, _vCarPos);
+      if (this.exitHintTimer > 0) {
+        this.exitHintTimer = Math.max(0, this.exitHintTimer - rawDt);
+        telemetry.shiftHint = 'Slow down below 10 km/h to exit car';
+      }
+
+      if (this.playerOnFoot) {
+        this.stepCharacter(rawDt);
+        const dist = Math.hypot(this.charPos.x - pos.x, this.charPos.z - pos.z);
+        telemetry.playerOnFoot = true;
+        telemetry.distanceToCarM = dist;
+        telemetry.nearCar = dist <= 4.5;
+        telemetry.surfaceType = getSurfaceTypeAt(this.charPos.x, this.charPos.z);
+        telemetry.shiftHint = null;
+      } else {
+        telemetry.playerOnFoot = false;
+        telemetry.distanceToCarM = 0;
+        telemetry.nearCar = true;
+      }
+
+      this.carRig.updateFromTelemetry(
+        telemetry,
+        rawDt,
+        !this.playerOnFoot && this.cameraMode === 'cockpit'
+      );
+      this.worldCtrl.updateDayNight(
+        this.settings.timeOfDayHours,
+        this.playerOnFoot ? this.charPos : _vCarPos
+      );
       this.updateParticles(rawDt, telemetry);
+      this.updateSkidMarks(telemetry);
       this.updateCamera(rawDt, telemetry);
-      this.audio.update(telemetry, this.inputs.horn, this.physics.lastImpactImpulse);
+      this.audio.update(
+        telemetry,
+        !this.playerOnFoot && this.inputs.horn,
+        this.physics.lastImpactImpulse
+      );
 
       // Throttle React HUD updates to ~30 Hz for crisp pedal decay & mobile speed
       this.telemetryAccum += rawDt;
@@ -610,7 +917,11 @@ export class SimulatorCore {
       }
     }
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.useComposer && this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
     this.scheduleNextTick();
   }
 
@@ -650,22 +961,191 @@ export class SimulatorCore {
     this.particlePoints.geometry.attributes.position.needsUpdate = true;
   }
 
+  private updateSkidMarks(t: VehicleTelemetry): void {
+    const paved = t.surfaceType === 'asphalt' || t.surfaceType === 'wet_asphalt';
+    const slipping =
+      paved &&
+      ((t.wheelSlip > 0.34 && t.speedKmh > 6) ||
+        (t.handbrake && t.speedKmh > 10) ||
+        (t.absActive && t.speedKmh > 18));
+    if (!slipping || this.settings.graphicsPreset === 'low') return;
+
+    _vForward.set(0, 0, 1).applyQuaternion(_qCarRot);
+    const carYaw = Math.atan2(_vForward.x, _vForward.z);
+    const wheelsToMark = t.absActive ? [0, 1, 2, 3] : [2, 3];
+    let dirty = false;
+
+    for (const wi of wheelsToMark) {
+      const ws = this.physics.wheelStates[wi];
+      if (!ws.inContact) continue;
+      const wp = ws.worldPos;
+      if (this.lastSkidPos[wi].distanceToSquared(wp) < 0.14) continue;
+
+      this.lastSkidPos[wi].copy(wp);
+      const groundH = getTerrainHeight(wp.x, wp.z);
+      _vSkidPos.set(wp.x, groundH + 0.025, wp.z);
+      _qSkid.setFromAxisAngle(_axisYSkid, carYaw + (wi < 2 ? ws.steering : 0));
+      _mSkid.compose(_vSkidPos, _qSkid, _vSkidScale);
+      this.skidMesh.setMatrixAt(this.skidCursor, _mSkid);
+      this.skidCursor = (this.skidCursor + 1) % this.skidCount;
+      dirty = true;
+    }
+
+    if (dirty) {
+      this.skidMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private stepCharacter(dt: number): void {
+    const camFwdX = Math.sin(this.charCamYaw);
+    const camFwdZ = Math.cos(this.charCamYaw);
+    const camRightX = -Math.cos(this.charCamYaw);
+    const camRightZ = Math.sin(this.charCamYaw);
+
+    let inX = this.onFootInputs.moveX;
+    let inZ = this.onFootInputs.moveZ;
+    const mag = Math.hypot(inX, inZ);
+    if (mag > 1) {
+      inX /= mag;
+      inZ /= mag;
+    }
+
+    const worldDirX = camFwdX * inZ + camRightX * inX;
+    const worldDirZ = camFwdZ * inZ + camRightZ * inX;
+    const maxSpeed = this.onFootInputs.sprint ? 7.2 : 3.7;
+    const targetVx = worldDirX * maxSpeed;
+    const targetVz = worldDirZ * maxSpeed;
+
+    const accel = 1 - Math.exp(-12 * dt);
+    this.charVel.x = THREE.MathUtils.lerp(this.charVel.x, targetVx, accel);
+    this.charVel.z = THREE.MathUtils.lerp(this.charVel.z, targetVz, accel);
+
+    const dx = this.charVel.x * dt;
+    const dz = this.charVel.z * dt;
+
+    // Axis-separated Rapier raycasts for clean sliding along buildings, fuel pumps, trees, and parked car
+    if (Math.abs(dx) > 0.0001) {
+      this.charRay.origin.x = this.charPos.x;
+      this.charRay.origin.y = this.charPos.y + 0.85;
+      this.charRay.origin.z = this.charPos.z;
+      this.charRay.dir.x = Math.sign(dx);
+      this.charRay.dir.y = 0;
+      this.charRay.dir.z = 0;
+      const hitX = this.physics.world.castRay(this.charRay, 0.45 + Math.abs(dx), true);
+      if (!hitX) {
+        this.charPos.x += dx;
+      } else {
+        this.charVel.x = 0;
+      }
+    }
+
+    if (Math.abs(dz) > 0.0001) {
+      this.charRay.origin.x = this.charPos.x;
+      this.charRay.origin.y = this.charPos.y + 0.85;
+      this.charRay.origin.z = this.charPos.z;
+      this.charRay.dir.x = 0;
+      this.charRay.dir.y = 0;
+      this.charRay.dir.z = Math.sign(dz);
+      const hitZ = this.physics.world.castRay(this.charRay, 0.45 + Math.abs(dz), true);
+      if (!hitZ) {
+        this.charPos.z += dz;
+      } else {
+        this.charVel.z = 0;
+      }
+    }
+
+    this.charPos.x = THREE.MathUtils.clamp(this.charPos.x, -HALF_WORLD + 12, HALF_WORLD - 12);
+    this.charPos.z = THREE.MathUtils.clamp(this.charPos.z, -HALF_WORLD + 12, HALF_WORLD - 12);
+
+    // Gravity & jumping
+    const groundH = getTerrainHeight(this.charPos.x, this.charPos.z);
+    if (this.charGrounded && this.onFootInputs.jump) {
+      this.charVelY = 5.6;
+      this.charGrounded = false;
+    }
+    this.charVelY -= 16.5 * dt;
+    this.charPos.y += this.charVelY * dt;
+    if (this.charPos.y <= groundH) {
+      this.charPos.y = groundH;
+      this.charVelY = 0;
+      this.charGrounded = true;
+    }
+
+    // Smoothly turn character toward velocity direction
+    const horizSpeed = Math.hypot(this.charVel.x, this.charVel.z);
+    if (horizSpeed > 0.35) {
+      const targetYaw = Math.atan2(this.charVel.x, this.charVel.z);
+      let diff = targetYaw - this.charYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.charYaw += diff * (1 - Math.exp(-12 * dt));
+    }
+
+    this.characterRig.root.position.copy(this.charPos);
+    this.characterRig.root.rotation.y = this.charYaw;
+
+    const footstep = this.characterRig.updateAnimation(
+      dt,
+      horizSpeed,
+      this.onFootInputs.sprint && horizSpeed > 4.2,
+      this.charGrounded
+    );
+    if (footstep) {
+      this.audio.playFootstep(
+        getSurfaceTypeAt(this.charPos.x, this.charPos.z),
+        this.onFootInputs.sprint
+      );
+    }
+  }
+
   private updateCamera(dt: number, t: VehicleTelemetry): void {
+    if (this.playerOnFoot) {
+      const cosP = Math.cos(this.charCamPitch);
+      const sinP = Math.sin(this.charCamPitch);
+      const camFwdX = Math.sin(this.charCamYaw);
+      const camFwdZ = Math.cos(this.charCamYaw);
+      const camRightX = -Math.cos(this.charCamYaw);
+      const camRightZ = Math.sin(this.charCamYaw);
+
+      // Subtle over-the-right-shoulder offset for clear view of character + car
+      _vDesiredCamPos.set(
+        this.charPos.x - camFwdX * this.charCamDist * cosP + camRightX * 0.42,
+        this.charPos.y + 1.55 + this.charCamDist * sinP,
+        this.charPos.z - camFwdZ * this.charCamDist * cosP + camRightZ * 0.42
+      );
+      const groundH = getTerrainHeight(_vDesiredCamPos.x, _vDesiredCamPos.z);
+      if (_vDesiredCamPos.y < groundH + 0.65) {
+        _vDesiredCamPos.y = groundH + 0.65;
+      }
+
+      _vLookAt.set(
+        this.charPos.x + camFwdX * 1.4 + camRightX * 0.25,
+        this.charPos.y + 1.35,
+        this.charPos.z + camFwdZ * 1.4 + camRightZ * 0.25
+      );
+
+      this.smoothCamPos.lerp(_vDesiredCamPos, 1 - Math.exp(-14 * dt));
+      this.smoothLookAt.lerp(_vLookAt, 1 - Math.exp(-16 * dt));
+      this.camera.position.copy(this.smoothCamPos);
+      this.camera.lookAt(this.smoothLookAt);
+      return;
+    }
+
     _vForward.set(0, 0, 1).applyQuaternion(_qCarRot);
     // Flatten forward vector slightly for chase camera horizon stability
     _vForward.y *= 0.25;
     _vForward.normalize();
 
     if (this.cameraMode === 'chase') {
-      const targetFov = 58 + Math.min(13, (t.speedKmh / 160) * 13);
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 5, dt);
+      const targetFov = 58 + Math.min(15, (t.speedKmh / 160) * 15);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 5.5, dt);
       this.camera.updateProjectionMatrix();
 
-      const backDist = 6.4 + Math.min(1.4, (t.speedKmh / 150) * 1.4);
+      const backDist = 6.3 + Math.min(1.5, (t.speedKmh / 150) * 1.5);
       _vDesiredCamPos
         .copy(_vCarPos)
         .addScaledVector(_vForward, -backDist)
-        .add(new THREE.Vector3(0, 2.35, 0));
+        .add(_vUpOffset);
 
       // Keep camera above terrain
       const groundH = getTerrainHeight(_vDesiredCamPos.x, _vDesiredCamPos.z);
@@ -673,7 +1153,7 @@ export class SimulatorCore {
         _vDesiredCamPos.y = groundH + 1.1;
       }
 
-      _vLookAt.copy(_vCarPos).addScaledVector(_vForward, 3.2).add(new THREE.Vector3(0, 0.95, 0));
+      _vLookAt.copy(_vCarPos).addScaledVector(_vForward, 3.3).add(_vLookOffset);
 
       const k = 1 - Math.exp(-9.5 * dt);
       this.smoothCamPos.lerp(_vDesiredCamPos, k);
@@ -685,17 +1165,13 @@ export class SimulatorCore {
       // Exact world transform of driver's head mount
       this.carRig.root.updateMatrixWorld(true);
       this.carRig.cockpitHeadMount.getWorldPosition(_vDesiredCamPos);
-      // Subtle G-force head sway
+      // Subtle G-force head sway (zero allocations)
       const swayX = THREE.MathUtils.clamp(-t.lateralG * 0.035, -0.05, 0.05);
-      _vDesiredCamPos.addScaledVector(
-        new THREE.Vector3(-1, 0, 0).applyQuaternion(_qCarRot),
-        swayX
-      );
+      _vRightVec.set(-1, 0, 0).applyQuaternion(_qCarRot);
+      _vDesiredCamPos.addScaledVector(_vRightVec, swayX);
 
-      _vLookAt.copy(_vDesiredCamPos).addScaledVector(
-        new THREE.Vector3(0, -0.05, 1).applyQuaternion(_qCarRot),
-        12
-      );
+      _vLocalLook.set(0, -0.05, 1).applyQuaternion(_qCarRot);
+      _vLookAt.copy(_vDesiredCamPos).addScaledVector(_vLocalLook, 12);
 
       this.camera.position.copy(_vDesiredCamPos);
       this.camera.lookAt(_vLookAt);
@@ -717,8 +1193,6 @@ export class SimulatorCore {
       this.camera.position.copy(this.smoothCamPos);
       this.camera.lookAt(this.smoothLookAt);
     }
-
-    void _mWorld;
   }
 
   public dispose(): void {
@@ -728,6 +1202,7 @@ export class SimulatorCore {
     window.removeEventListener('resize', this.onResize);
     this.audio.dispose();
     this.carRig?.dispose();
+    this.characterRig?.dispose();
     if (this.customSourceRoot) {
       disposeObject3D(this.customSourceRoot);
       this.customSourceRoot = null;
@@ -735,6 +1210,9 @@ export class SimulatorCore {
     this.worldCtrl?.dispose();
     this.particlePoints?.geometry.dispose();
     (this.particlePoints?.material as THREE.Material)?.dispose();
+    this.skidMesh?.geometry.dispose();
+    (this.skidMesh?.material as THREE.Material)?.dispose();
+    this.composer?.dispose();
     if (this.renderer) {
       this.renderer.dispose();
       if (this.renderer.domElement.parentElement === this.container) {

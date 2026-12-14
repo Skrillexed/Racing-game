@@ -1,4 +1,4 @@
-import { VehicleTelemetry } from '../types/simulator';
+import { SurfaceType, VehicleTelemetry } from '../types/simulator';
 
 export interface DecodedEngineAudioInfo {
   format: 'wav' | 'mp3' | 'ogg';
@@ -107,6 +107,8 @@ export class VehicleAudioEngine {
   private oscFund: OscillatorNode | null = null;
   private oscHarm: OscillatorNode | null = null;
   private oscSub: OscillatorNode | null = null;
+  private oscWhine: OscillatorNode | null = null;
+  private whineGain: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
   private engineGain: GainNode | null = null;
 
@@ -135,6 +137,8 @@ export class VehicleAudioEngine {
   private volume = 0.7;
   private initialized = false;
   private prevSignalBlink = false;
+  private prevThrottle = 0;
+  private lastPopTime = 0;
 
   public getContext(): AudioContext | null {
     return this.ctx;
@@ -168,11 +172,20 @@ export class VehicleAudioEngine {
     this.masterGain.gain.value = this.enabled ? this.volume : 0;
     this.masterGain.connect(ctx.destination);
 
-    // 1. Built-in Engine Harmonic Synth
+    // 1. Built-in Multi-Harmonic Sports Exhaust & Transmission Synth
     this.engineFilter = ctx.createBiquadFilter();
     this.engineFilter.type = 'lowpass';
-    this.engineFilter.frequency.value = 240;
-    this.engineFilter.Q.value = 2.2;
+    this.engineFilter.frequency.value = 260;
+    this.engineFilter.Q.value = 2.4;
+
+    // Gentle asymmetric soft-clip saturation for authentic combustion rasp
+    const shaper = ctx.createWaveShaper();
+    const curve = new Float32Array(256);
+    for (let i = 0; i < 256; i++) {
+      const x = (i * 2) / 256 - 1;
+      curve[i] = Math.tanh(x * 2.1);
+    }
+    shaper.curve = curve;
 
     this.engineGain = ctx.createGain();
     this.engineGain.gain.value = 0;
@@ -186,24 +199,33 @@ export class VehicleAudioEngine {
     this.oscHarm.frequency.value = 56;
 
     this.oscSub = ctx.createOscillator();
-    this.oscSub.type = 'triangle';
+    this.oscSub.type = 'sine';
     this.oscSub.frequency.value = 14;
 
     const fundGain = ctx.createGain();
-    fundGain.gain.value = 0.48;
+    fundGain.gain.value = 0.45;
     const harmGain = ctx.createGain();
     harmGain.gain.value = 0.28;
     const subGain = ctx.createGain();
-    subGain.gain.value = 0.35;
+    subGain.gain.value = 0.42;
 
-    this.oscFund.connect(fundGain).connect(this.engineFilter);
-    this.oscHarm.connect(harmGain).connect(this.engineFilter);
-    this.oscSub.connect(subGain).connect(this.engineFilter);
-    this.engineFilter.connect(this.engineGain).connect(this.masterGain);
+    this.oscFund.connect(fundGain).connect(shaper);
+    this.oscHarm.connect(harmGain).connect(shaper);
+    this.oscSub.connect(subGain).connect(shaper);
+    shaper.connect(this.engineFilter).connect(this.engineGain).connect(this.masterGain);
 
     this.oscFund.start();
     this.oscHarm.start();
     this.oscSub.start();
+
+    // Straight-cut Gearbox / Differential Whine Layer
+    this.oscWhine = ctx.createOscillator();
+    this.oscWhine.type = 'sine';
+    this.oscWhine.frequency.value = 220;
+    this.whineGain = ctx.createGain();
+    this.whineGain.gain.value = 0;
+    this.oscWhine.connect(this.whineGain).connect(this.masterGain);
+    this.oscWhine.start();
 
     // 1b. Custom Imported Engine Audio Chain
     this.customEngineFilter = ctx.createBiquadFilter();
@@ -402,24 +424,53 @@ export class VehicleAudioEngine {
         }
         // 4-cylinder firing frequency: (RPM / 60) * 2
         const fireHz = Math.max(12, (t.rpm / 60) * 2);
-        this.oscFund!.frequency.setTargetAtTime(fireHz, now, 0.03);
-        this.oscHarm!.frequency.setTargetAtTime(fireHz * 2.02, now, 0.03);
-        this.oscSub!.frequency.setTargetAtTime(fireHz * 0.5, now, 0.03);
+        this.oscFund!.frequency.setTargetAtTime(fireHz, now, 0.025);
+        this.oscHarm!.frequency.setTargetAtTime(fireHz * 2.01, now, 0.025);
+        this.oscSub!.frequency.setTargetAtTime(fireHz * 0.5, now, 0.025);
 
-        const cutoff = 180 + rpmNorm * 950 + t.throttle * 650 + (engineBraking ? 260 : 0);
-        this.engineFilter!.frequency.setTargetAtTime(cutoff, now, 0.04);
+        const cutoff = 190 + rpmNorm * 1150 + t.throttle * 780 + (engineBraking ? 280 : 0);
+        this.engineFilter!.frequency.setTargetAtTime(cutoff, now, 0.035);
 
         const amp = t.engineCranking
           ? 0.14
-          : 0.11 + rpmNorm * 0.14 + t.throttle * 0.12 + (engineBraking ? 0.06 : 0);
-        this.engineGain!.gain.setTargetAtTime(amp, now, 0.04);
+          : 0.105 + rpmNorm * 0.145 + t.throttle * 0.125 + (engineBraking ? 0.06 : 0);
+        this.engineGain!.gain.setTargetAtTime(amp, now, 0.035);
+      }
+
+      // Transmission whine when in gear & moving
+      if (this.oscWhine && this.whineGain) {
+        const inDriveGear = t.gear !== 'P' && t.gear !== 'N' && t.clutchBitePct > 45;
+        const whineHz = 180 + t.speedKmh * 5.8 + (t.gear === 'R' ? 210 : 0);
+        const whineAmp =
+          inDriveGear && t.speedKmh > 10
+            ? Math.min(0.038, (t.speedKmh / 160) * 0.025 + (t.gear === 'R' || t.gear === '1' ? 0.014 : 0))
+            : 0;
+        this.oscWhine.frequency.setTargetAtTime(whineHz, now, 0.05);
+        this.whineGain.gain.setTargetAtTime(whineAmp, now, 0.05);
+      }
+
+      // Overrun exhaust crackle/pop when lifting throttle from high RPM
+      if (
+        !usingCustom &&
+        t.engineRunning &&
+        this.prevThrottle > 0.45 &&
+        t.throttle < 0.08 &&
+        t.rpm > 3900 &&
+        now - this.lastPopTime > 0.45
+      ) {
+        this.lastPopTime = now;
+        this.playExhaustPop();
       }
     } else {
       this.engineGain!.gain.setTargetAtTime(0, now, 0.08);
       if (this.customEngineGain) {
         this.customEngineGain.gain.setTargetAtTime(0, now, 0.08);
       }
+      if (this.whineGain) {
+        this.whineGain.gain.setTargetAtTime(0, now, 0.06);
+      }
     }
+    this.prevThrottle = t.throttle;
 
     // 2. Tire Squeal (only on asphalt / wet_asphalt when slipping)
     const onPaved = t.surfaceType === 'asphalt' || t.surfaceType === 'wet_asphalt';
@@ -494,6 +545,53 @@ export class VehicleAudioEngine {
     osc.frequency.setValueAtTime(95, now);
     osc.frequency.exponentialRampToValueAtTime(32, now + 0.11);
     g.gain.setValueAtTime(Math.min(0.35, intensity * 0.35), now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  private playExhaustPop(): void {
+    if (!this.ctx || !this.masterGain || !this.enabled || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(125 + Math.random() * 45, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.075);
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.09);
+  }
+
+  public playFootstep(surface: SurfaceType, sprinting: boolean): void {
+    if (!this.ctx || !this.masterGain || !this.enabled || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    const baseFreq =
+      surface === 'gravel' || surface === 'dirt' ? 140 : surface === 'grass' ? 95 : 115;
+    osc.frequency.setValueAtTime(baseFreq * (sprinting ? 1.15 : 1.0), now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.055);
+    g.gain.setValueAtTime(sprinting ? 0.13 : 0.08, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.065);
+  }
+
+  public playDoorToggle(entering: boolean): void {
+    if (!this.ctx || !this.masterGain || !this.enabled || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(entering ? 120 : 165, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.11);
+    g.gain.setValueAtTime(0.24, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
     osc.connect(g).connect(this.masterGain);
     osc.start(now);

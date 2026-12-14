@@ -16,6 +16,13 @@ export interface ControlInputs {
   horn: boolean;
 }
 
+export interface OnFootInputs {
+  moveX: number; // -1 (left) .. 1 (right) relative to camera
+  moveZ: number; // -1 (back) .. 1 (forward) relative to camera
+  sprint: boolean;
+  jump: boolean;
+}
+
 export interface VehicleTelemetry {
   speedKmh: number;
   speedMs: number;
@@ -46,6 +53,9 @@ export interface VehicleTelemetry {
   reverseLights: boolean;
   shiftHint: string | null;
   timeOfDayHours: number;
+  playerOnFoot: boolean;
+  nearCar: boolean;
+  distanceToCarM: number;
 }
 
 export interface SimSettings {
@@ -57,6 +67,8 @@ export interface SimSettings {
   audioVolume: number; // 0..1
   steeringSensitivity: number; // 0.5..1.5
   showKeyboardHints: boolean;
+  carColor?: string;
+  showMinimap?: boolean;
 }
 
 export interface SavedProgress {

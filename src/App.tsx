@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DashboardHUD } from './components/DashboardHUD';
 import { EngineSoundModal } from './components/EngineSoundModal';
 import { ManualShifter } from './components/ManualShifter';
+import { Minimap } from './components/Minimap';
+import { OnFootControls } from './components/OnFootControls';
 import { PedalCluster } from './components/PedalCluster';
 import { SettingsModal } from './components/SettingsModal';
 import { SteeringWheelControl } from './components/SteeringWheelControl';
 import { VehicleImporterModal } from './components/VehicleImporterModal';
-import { SimulatorCore } from './sim/SimulatorCore';
+import { RadarState, SimulatorCore } from './sim/SimulatorCore';
 import { loadCustomVehicleConfig } from './sim/modelStorage';
 import { loadEngineSoundConfig } from './sim/soundStorage';
 import {
@@ -30,6 +32,8 @@ const DEFAULT_SETTINGS: SimSettings = {
   audioVolume: 0.7,
   steeringSensitivity: 1.0,
   showKeyboardHints: true,
+  carColor: '#c81e1e',
+  showMinimap: true,
 };
 
 const INITIAL_TELEMETRY: VehicleTelemetry = {
@@ -62,6 +66,9 @@ const INITIAL_TELEMETRY: VehicleTelemetry = {
   reverseLights: false,
   shiftHint: null,
   timeOfDayHours: 14.2,
+  playerOnFoot: false,
+  nearCar: true,
+  distanceToCarM: 0,
 };
 
 const GEAR_ORDER: GearState[] = ['R', 'N', '1', '2', '3', '4', '5', '6'];
@@ -103,6 +110,7 @@ export default function App() {
   const [customEngineSoundConfig, setCustomEngineSoundConfig] =
     useState<CustomEngineSoundConfig | null>(() => loadEngineSoundConfig());
   const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
+  const [zenMode, setZenMode] = useState(false);
   const [settings, setSettings] = useState<SimSettings>(initialSaveRef.current.settings);
   const [telemetry, setTelemetry] = useState<VehicleTelemetry>({
     ...INITIAL_TELEMETRY,
@@ -230,12 +238,33 @@ export default function App() {
     });
   }, []);
 
-  // Keyboard Driving Controls
+  const getRadarState = useCallback((): RadarState => {
+    return (
+      simRef.current?.getRadarState() ?? {
+        carX: 0,
+        carZ: -20,
+        carYawRad: 0,
+        traffic: [],
+      }
+    );
+  }, []);
+
+  // Keyboard Driving & On-Foot Controls
   useEffect(() => {
     const syncKeyboardInputs = () => {
       const sim = simRef.current;
       if (!sim) return;
       const k = keysRef.current;
+
+      if (sim.playerOnFoot) {
+        const fwd = (k['KeyW'] || k['ArrowUp'] ? 1 : 0) - (k['KeyS'] || k['ArrowDown'] ? 1 : 0);
+        const side = (k['KeyD'] || k['ArrowRight'] ? 1 : 0) - (k['KeyA'] || k['ArrowLeft'] ? 1 : 0);
+        sim.onFootInputs.moveZ = fwd;
+        sim.onFootInputs.moveX = side;
+        sim.onFootInputs.sprint = Boolean(k['ShiftLeft'] || k['ShiftRight']);
+        sim.onFootInputs.jump = Boolean(k['Space']);
+        return;
+      }
 
       if (k['KeyW'] || k['ArrowUp']) sim.inputs.throttle = 1;
       else if (k['KeyW'] === false || k['ArrowUp'] === false) sim.inputs.throttle = 0;
@@ -289,44 +318,54 @@ export default function App() {
         return;
       }
 
-      if (e.code === 'Space') {
-        e.preventDefault();
-        sim.inputs.handbrake = !sim.inputs.handbrake;
-      } else if (e.code === 'KeyI') {
-        sim.toggleIgnition();
-      } else if (e.code === 'KeyC') {
-        cycleCamera();
-      } else if (e.code === 'KeyL') {
-        sim.cycleHeadlights();
-      } else if (e.code === 'BracketLeft') {
-        sim.toggleLeftSignal();
-      } else if (e.code === 'BracketRight') {
-        sim.toggleRightSignal();
-      } else if (e.code === 'KeyX') {
+      if (e.code === 'KeyF') {
+        sim.toggleExitEnterVehicle();
+        syncKeyboardInputs();
+        return;
+      }
+
+      if (e.code === 'KeyX') {
         sim.resetVehicle();
-      } else if (e.code === 'KeyP') {
-        sim.shiftGear('P');
-      } else if (e.code === 'KeyR') {
-        sim.shiftGear('R');
-      } else if (e.code === 'KeyN') {
-        sim.shiftGear('N');
-      } else if (e.code.startsWith('Digit')) {
-        const num = e.code.replace('Digit', '');
-        if (['1', '2', '3', '4', '5', '6'].includes(num)) {
-          sim.shiftGear(num as GearState);
-        }
-      } else if (e.code === 'KeyE') {
-        const idx = GEAR_ORDER.indexOf(telemetry.gear);
-        if (idx >= 0 && idx < GEAR_ORDER.length - 1) {
-          sim.shiftGear(GEAR_ORDER[idx + 1]);
-        } else if (telemetry.gear === 'P') {
+      } else if (!sim.playerOnFoot) {
+        if (e.code === 'Space') {
+          e.preventDefault();
+          sim.inputs.handbrake = !sim.inputs.handbrake;
+        } else if (e.code === 'KeyI') {
+          sim.toggleIgnition();
+        } else if (e.code === 'KeyC') {
+          cycleCamera();
+        } else if (e.code === 'KeyL') {
+          sim.cycleHeadlights();
+        } else if (e.code === 'BracketLeft') {
+          sim.toggleLeftSignal();
+        } else if (e.code === 'BracketRight') {
+          sim.toggleRightSignal();
+        } else if (e.code === 'KeyP') {
+          sim.shiftGear('P');
+        } else if (e.code === 'KeyR') {
           sim.shiftGear('R');
+        } else if (e.code === 'KeyN') {
+          sim.shiftGear('N');
+        } else if (e.code.startsWith('Digit')) {
+          const num = e.code.replace('Digit', '');
+          if (['1', '2', '3', '4', '5', '6'].includes(num)) {
+            sim.shiftGear(num as GearState);
+          }
+        } else if (e.code === 'KeyE') {
+          const idx = GEAR_ORDER.indexOf(telemetry.gear);
+          if (idx >= 0 && idx < GEAR_ORDER.length - 1) {
+            sim.shiftGear(GEAR_ORDER[idx + 1]);
+          } else if (telemetry.gear === 'P') {
+            sim.shiftGear('R');
+          }
+        } else if (e.code === 'KeyQ') {
+          const idx = GEAR_ORDER.indexOf(telemetry.gear);
+          if (idx > 0) {
+            sim.shiftGear(GEAR_ORDER[idx - 1]);
+          }
         }
-      } else if (e.code === 'KeyQ') {
-        const idx = GEAR_ORDER.indexOf(telemetry.gear);
-        if (idx > 0) {
-          sim.shiftGear(GEAR_ORDER[idx - 1]);
-        }
+      } else if (e.code === 'Space') {
+        e.preventDefault();
       }
 
       syncKeyboardInputs();
@@ -345,16 +384,18 @@ export default function App() {
     };
   }, [cycleCamera, importerOpen, soundModalOpen, telemetry.gear]);
 
-  // Free-Look Canvas Drag & Wheel handlers
+  // Free-Look & On-Foot Canvas Drag & Wheel handlers
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     simRef.current?.audio.unlock();
-    if (cameraMode !== 'freelook') return;
+    const canOrbit = cameraMode === 'freelook' || Boolean(simRef.current?.playerOnFoot);
+    if (!canOrbit) return;
     if (freeLookPtrRef.current !== null) return;
     freeLookPtrRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (cameraMode !== 'freelook' || !freeLookPtrRef.current) return;
+    const canOrbit = cameraMode === 'freelook' || Boolean(simRef.current?.playerOnFoot);
+    if (!canOrbit || !freeLookPtrRef.current) return;
     if (freeLookPtrRef.current.id !== e.pointerId) return;
     const dx = e.clientX - freeLookPtrRef.current.x;
     const dy = e.clientY - freeLookPtrRef.current.y;
@@ -377,7 +418,7 @@ export default function App() {
       onPointerUp={handleCanvasPointerUp}
       onPointerCancel={handleCanvasPointerUp}
       onWheel={(e) => {
-        if (cameraMode === 'freelook') {
+        if (cameraMode === 'freelook' || simRef.current?.playerOnFoot) {
           simRef.current?.zoomFreeLook(e.deltaY);
         }
       }}
@@ -411,11 +452,14 @@ export default function App() {
         <DashboardHUD
           telemetry={telemetry}
           cameraMode={cameraMode}
+          zenMode={zenMode}
           hasCustomVehicle={Boolean(customVehicleConfig?.enabled)}
           hasCustomSound={Boolean(customEngineSoundConfig?.enabled)}
           onIgnition={() => simRef.current?.toggleIgnition()}
           onCycleCamera={cycleCamera}
           onResetCar={() => simRef.current?.resetVehicle()}
+          onToggleExitEnter={() => simRef.current?.toggleExitEnterVehicle()}
+          onToggleZenMode={() => setZenMode((z) => !z)}
           onOpenSettings={handleOpenSettings}
           onOpenImporter={handleOpenImporter}
           onOpenSoundImporter={handleOpenSoundFromHud}
@@ -431,15 +475,46 @@ export default function App() {
         />
       )}
 
+      {/* GPS Open-World Radar */}
+      <Minimap
+        getRadarState={getRadarState}
+        visible={ready && !zenMode && settings.showMinimap !== false}
+      />
+
       {/* Free-Look Camera Helper Hint */}
-      {ready && cameraMode === 'freelook' && (
+      {ready && !telemetry.playerOnFoot && cameraMode === 'freelook' && (
         <div className="pointer-events-none absolute top-24 left-1/2 -translate-x-1/2 z-10 text-[11px] text-slate-200 bg-slate-950/75 px-3 py-1 rounded-lg border border-white/10">
           Drag screen to orbit camera
         </div>
       )}
 
+      {/* Driving Controls vs On-Foot Character Controls */}
+      {ready && telemetry.playerOnFoot && (
+        <OnFootControls
+          nearCar={telemetry.nearCar}
+          distanceToCarM={telemetry.distanceToCarM}
+          onMoveChange={(moveX, moveZ, autoSprint) => {
+            if (!simRef.current) return;
+            simRef.current.audio.unlock();
+            simRef.current.onFootInputs.moveX = moveX;
+            simRef.current.onFootInputs.moveZ = moveZ;
+            simRef.current.onFootInputs.sprint = autoSprint;
+          }}
+          onSprintToggle={(sprinting) => {
+            if (!simRef.current) return;
+            simRef.current.onFootInputs.sprint = sprinting;
+          }}
+          onJumpChange={(jumping) => {
+            if (!simRef.current) return;
+            simRef.current.audio.unlock();
+            simRef.current.onFootInputs.jump = jumping;
+          }}
+          onEnterCar={() => simRef.current?.toggleExitEnterVehicle()}
+        />
+      )}
+
       {/* Bottom-Left Touch Control: Drag-to-Steer Wheel */}
-      {ready && (
+      {ready && !telemetry.playerOnFoot && (
         <div className="absolute left-3 sm:left-5 bottom-3 sm:bottom-5 z-20">
           <SteeringWheelControl
             steeringWheelDeg={telemetry.steeringWheelDeg}
@@ -454,7 +529,7 @@ export default function App() {
       )}
 
       {/* Upper-Right Gear Shifter Panel (below Dashboard) */}
-      {ready && (
+      {ready && !zenMode && !telemetry.playerOnFoot && (
         <div className="fixed right-2.5 sm:right-3 md:right-4 top-[130px] sm:top-[56px] [@media(max-height:430px)]:top-[50px] [@media(max-height:430px)]:scale-90 origin-top-right z-30">
           <ManualShifter
             currentGear={telemetry.gear}
@@ -465,7 +540,7 @@ export default function App() {
       )}
 
       {/* Bottom-Right Touch Controls: Pedals Only */}
-      {ready && (
+      {ready && !telemetry.playerOnFoot && (
         <div className="absolute right-3 sm:right-5 bottom-3 sm:bottom-5 z-20 flex flex-col items-end">
           <PedalCluster
             throttle={telemetry.throttle}
@@ -512,6 +587,7 @@ export default function App() {
         onClose={handleCloseSettings}
         onChangeSettings={handleSettingsChange}
         onResetCar={() => simRef.current?.resetVehicle()}
+        onTeleport={(x, z, yaw) => simRef.current?.resetVehicle(x, z, yaw)}
         onRefuel={() => simRef.current?.refuel()}
         onOpenImporter={handleOpenImporter}
         onResetVehicleModel={() => simRef.current?.resetToDefaultVehicle()}

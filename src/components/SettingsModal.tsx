@@ -1,5 +1,5 @@
 import React from 'react';
-import { AudioLines, CarFront, RotateCcw, Sliders, Trash2, X } from 'lucide-react';
+import { AudioLines, CarFront, MapPin, RotateCcw, Sliders, Trash2, X } from 'lucide-react';
 import {
   CustomEngineSoundConfig,
   CustomVehicleConfig,
@@ -17,6 +17,7 @@ interface SettingsModalProps {
   onClose: () => void;
   onChangeSettings: (next: SimSettings) => void;
   onResetCar: () => void;
+  onTeleport: (x: number, z: number, yawRad: number) => void;
   onRefuel: () => void;
   onOpenImporter: () => void;
   onResetVehicleModel: () => void;
@@ -26,6 +27,23 @@ interface SettingsModalProps {
 }
 
 const PRESETS: GraphicsPreset[] = ['low', 'medium', 'high', 'ultra'];
+
+const PAINT_SWATCHES = [
+  { name: 'Crimson', hex: '#c81e1e' },
+  { name: 'Cobalt', hex: '#1d4ed8' },
+  { name: 'Pearl', hex: '#e2e8f0' },
+  { name: 'Copper', hex: '#ea580c' },
+  { name: 'British Green', hex: '#15803d' },
+  { name: 'Stealth', hex: '#334155' },
+];
+
+const TELEPORT_ZONES = [
+  { label: 'Downtown', x: 0, z: -20, yaw: 0 },
+  { label: 'Wet Skidpad', x: -104, z: 72, yaw: 0 },
+  { label: 'Highway', x: 0, z: 220, yaw: Math.PI * 0.5 },
+  { label: 'Gravel Trail', x: -230, z: -58, yaw: -2.77 },
+  { label: 'Mountain Dirt', x: 235, z: 74, yaw: 0.6 },
+];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
@@ -37,6 +55,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   onChangeSettings,
   onResetCar,
+  onTeleport,
   onRefuel,
   onOpenImporter,
   onResetVehicleModel,
@@ -111,6 +130,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             </div>
           </div>
+
+          {!customVehicle?.enabled && (
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10">
+              <span className="text-[11px] text-slate-400">Factory Paint Finish</span>
+              <div className="flex items-center gap-2">
+                {PAINT_SWATCHES.map((swatch) => {
+                  const selected = (settings.carColor ?? '#c81e1e') === swatch.hex;
+                  return (
+                    <button
+                      key={swatch.hex}
+                      type="button"
+                      title={swatch.name}
+                      aria-label={`Paint ${swatch.name}`}
+                      onClick={() => onChangeSettings({ ...settings, carColor: swatch.hex })}
+                      className={`w-7 h-7 rounded-lg border-2 transition-transform ${
+                        selected ? 'border-white scale-110' : 'border-white/20'
+                      }`}
+                      style={{ backgroundColor: swatch.hex }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Custom Engine Sound Management */}
@@ -236,8 +279,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
-        {/* Audio & Traffic */}
-        <div className="grid grid-cols-2 gap-3">
+        {/* Audio, Traffic & GPS Radar */}
+        <div className="grid grid-cols-3 gap-2">
           <button
             type="button"
             onClick={() =>
@@ -249,7 +292,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 : 'bg-slate-800 text-slate-300 border-white/10'
             }`}
           >
-            Audio: {settings.audioEnabled ? 'Enabled' : 'Muted'}
+            Audio: {settings.audioEnabled ? 'On' : 'Muted'}
           </button>
 
           <button
@@ -263,7 +306,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 : 'bg-slate-800 text-slate-300 border-white/10'
             }`}
           >
-            Traffic Vehicles: {settings.trafficEnabled ? 'On' : 'Off'}
+            Traffic: {settings.trafficEnabled ? 'On' : 'Off'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              onChangeSettings({
+                ...settings,
+                showMinimap: settings.showMinimap === false ? true : false,
+              })
+            }
+            className={`min-h-[42px] rounded-xl text-xs font-semibold border ${
+              settings.showMinimap !== false
+                ? 'bg-sky-500 text-slate-950 border-sky-300'
+                : 'bg-slate-800 text-slate-300 border-white/10'
+            }`}
+          >
+            GPS: {settings.showMinimap !== false ? 'On' : 'Off'}
           </button>
         </div>
 
@@ -307,6 +367,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
+        {/* Quick Travel Zones */}
+        <div className="flex flex-col gap-2">
+          <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+            <MapPin className="w-3.5 h-3.5 text-sky-400" />
+            <span>Quick Travel</span>
+          </label>
+          <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+            {TELEPORT_ZONES.map((zone) => (
+              <button
+                key={zone.label}
+                type="button"
+                onClick={() => {
+                  onTeleport(zone.x, zone.z, zone.yaw);
+                  onClose();
+                }}
+                className="min-h-[36px] px-2 rounded-lg bg-slate-800 border border-white/10 text-[11px] font-medium text-slate-100 active:bg-sky-500 active:text-slate-950"
+              >
+                {zone.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Vehicle Actions */}
         <div className="grid grid-cols-2 gap-3">
           <button
@@ -339,7 +422,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             3. Release Clutch gradually while pressing <span className="text-amber-400 font-semibold">GAS</span> (<kbd className="px-1 bg-slate-800 rounded">W/↑</kbd>).
           </p>
           <p className="mt-1 text-slate-400">
-            Steer: <kbd className="px-1 bg-slate-800 rounded">A/D</kbd> · Brake: <kbd className="px-1 bg-slate-800 rounded">S/↓</kbd> · Handbrake: <kbd className="px-1 bg-slate-800 rounded">Space</kbd> · Camera: <kbd className="px-1 bg-slate-800 rounded">C</kbd> · Lights: <kbd className="px-1 bg-slate-800 rounded">L</kbd> · Horn: <kbd className="px-1 bg-slate-800 rounded">H</kbd> · Reset: <kbd className="px-1 bg-slate-800 rounded">X</kbd>
+            Steer: <kbd className="px-1 bg-slate-800 rounded">A/D</kbd> · Brake: <kbd className="px-1 bg-slate-800 rounded">S/↓</kbd> · Handbrake: <kbd className="px-1 bg-slate-800 rounded">Space</kbd> · Exit/Enter Car: <kbd className="px-1 bg-slate-800 rounded">F</kbd> · Camera: <kbd className="px-1 bg-slate-800 rounded">C</kbd> · Lights: <kbd className="px-1 bg-slate-800 rounded">L</kbd> · Reset: <kbd className="px-1 bg-slate-800 rounded">X</kbd>
           </p>
         </div>
       </div>

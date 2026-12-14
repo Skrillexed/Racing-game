@@ -617,6 +617,9 @@ export class VehiclePhysicsEngine {
       reverseLights: this.drivetrain.gear === 'R' && this.drivetrain.engineRunning,
       shiftHint: this.drivetrain.shiftHint,
       timeOfDayHours,
+      playerOnFoot: false,
+      nearCar: true,
+      distanceToCarM: 0,
     };
   }
 }
