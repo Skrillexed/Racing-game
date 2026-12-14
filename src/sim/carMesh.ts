@@ -308,31 +308,137 @@ export function buildCarVisualRig(
   bodyShape.absarc(1.34, archY, archR, Math.PI, 0, true);
   bodyShape.lineTo(1.34 + archR, 0.16);
 
-  const bodyExtrude = track(
+  const sideFlankGeoL = track(
     new THREE.ExtrudeGeometry(bodyShape, {
-      depth: 1.74,
+      depth: 0.11,
       bevelEnabled: true,
-      bevelThickness: 0.045,
+      bevelThickness: 0.035,
       bevelSize: 0.035,
       bevelSegments: 4,
     })
   );
-  bodyExtrude.rotateY(-Math.PI / 2);
-  bodyExtrude.translate(0.87, 0, 0);
-  bodyExtrude.computeVertexNormals();
+  sideFlankGeoL.rotateY(-Math.PI / 2);
+  sideFlankGeoL.translate(0.87, 0, 0);
+  sideFlankGeoL.computeVertexNormals();
 
-  const lowerBodyMesh = new THREE.Mesh(bodyExtrude, paintMat);
-  lowerBodyMesh.castShadow = true;
-  lowerBodyMesh.receiveShadow = true;
-  defaultBodyGroup.add(lowerBodyMesh);
+  const sideFlankGeoR = track(
+    new THREE.ExtrudeGeometry(bodyShape, {
+      depth: 0.11,
+      bevelEnabled: true,
+      bevelThickness: 0.035,
+      bevelSize: 0.035,
+      bevelSegments: 4,
+    })
+  );
+  sideFlankGeoR.rotateY(-Math.PI / 2);
+  sideFlankGeoR.translate(-0.76, 0, 0);
+  sideFlankGeoR.computeVertexNormals();
 
-  // Inner Dark Chassis Tub (prevents seeing through car across open wheel wells)
-  const innerTub = new THREE.Mesh(
-    track(new THREE.BoxGeometry(1.16, 0.56, 4.18)),
+  for (const flankGeo of [sideFlankGeoL, sideFlankGeoR]) {
+    const flankMesh = new THREE.Mesh(flankGeo, paintMat);
+    flankMesh.castShadow = true;
+    flankMesh.receiveShadow = true;
+    defaultBodyGroup.add(flankMesh);
+  }
+
+  // Front Engine Bay / Nose Center Clip (starts at front wheel arch edge z = 0.905, keeps cabin open)
+  const frontClipShape = new THREE.Shape();
+  frontClipShape.moveTo(1.34 - archR, 0.16);
+  frontClipShape.lineTo(1.34 - archR, archY);
+  frontClipShape.absarc(1.34, archY, archR, Math.PI, 0, true);
+  frontClipShape.lineTo(1.34 + archR, 0.16);
+  frontClipShape.lineTo(2.28, 0.16);
+  frontClipShape.lineTo(2.33, 0.36);
+  frontClipShape.lineTo(2.16, 0.58);
+  frontClipShape.lineTo(1.72, 0.77);
+  frontClipShape.lineTo(1.34, 0.84);
+  frontClipShape.lineTo(1.34 - archR, 0.82);
+  frontClipShape.lineTo(1.34 - archR, 0.16);
+
+  const frontClipGeo = track(
+    new THREE.ExtrudeGeometry(frontClipShape, {
+      depth: 1.44,
+      bevelEnabled: true,
+      bevelThickness: 0.035,
+      bevelSize: 0.025,
+      bevelSegments: 3,
+    })
+  );
+  frontClipGeo.rotateY(-Math.PI / 2);
+  frontClipGeo.translate(0.72, 0, 0);
+  frontClipGeo.computeVertexNormals();
+  const frontClipMesh = new THREE.Mesh(frontClipGeo, paintMat);
+  frontClipMesh.castShadow = true;
+  frontClipMesh.receiveShadow = true;
+  defaultBodyGroup.add(frontClipMesh);
+
+  // Rear Deck / Tail Center Clip (z <= -1.44, keeps rear 2+2 seats & parcel shelf open)
+  const rearCutDx = -1.44 - -1.34;
+  const rearCutAngle = Math.acos(rearCutDx / archR);
+  const rearCutY = archY + Math.sqrt(archR * archR - rearCutDx * rearCutDx);
+  const rearClipShape = new THREE.Shape();
+  rearClipShape.moveTo(-1.44, rearCutY);
+  rearClipShape.absarc(-1.34, archY, archR, rearCutAngle, Math.PI, false);
+  rearClipShape.lineTo(-1.34 - archR, 0.17);
+  rearClipShape.lineTo(-2.12, 0.17);
+  rearClipShape.lineTo(-2.28, 0.32);
+  rearClipShape.lineTo(-2.23, 0.76);
+  rearClipShape.lineTo(-1.82, 0.85);
+  rearClipShape.lineTo(-1.44, 0.875);
+  rearClipShape.lineTo(-1.44, rearCutY);
+
+  const rearClipGeo = track(
+    new THREE.ExtrudeGeometry(rearClipShape, {
+      depth: 1.44,
+      bevelEnabled: true,
+      bevelThickness: 0.035,
+      bevelSize: 0.03,
+      bevelSegments: 3,
+    })
+  );
+  rearClipGeo.rotateY(-Math.PI / 2);
+  rearClipGeo.translate(0.72, 0, 0);
+  rearClipGeo.computeVertexNormals();
+  const rearClipMesh = new THREE.Mesh(rearClipGeo, paintMat);
+  rearClipMesh.castShadow = true;
+  rearClipMesh.receiveShadow = true;
+  defaultBodyGroup.add(rearClipMesh);
+
+  // Split Front/Rear Wheel-Well Chassis Tubs, Firewall, Rear Bulkhead & Under-Cabin Floor
+  const frontInnerTub = new THREE.Mesh(
+    track(new THREE.BoxGeometry(1.16, 0.56, 1.24)),
     trimMat
   );
-  innerTub.position.set(0, 0.48, 0.02);
-  defaultBodyGroup.add(innerTub);
+  frontInnerTub.position.set(0, 0.48, 1.50);
+  defaultBodyGroup.add(frontInnerTub);
+
+  const rearInnerTub = new THREE.Mesh(
+    track(new THREE.BoxGeometry(1.16, 0.56, 0.76)),
+    trimMat
+  );
+  rearInnerTub.position.set(0, 0.48, -1.78);
+  defaultBodyGroup.add(rearInnerTub);
+
+  const frontFirewall = new THREE.Mesh(
+    track(new THREE.BoxGeometry(1.44, 0.56, 0.04)),
+    trimMat
+  );
+  frontFirewall.position.set(0, 0.52, 0.86);
+  defaultBodyGroup.add(frontFirewall);
+
+  const rearBulkhead = new THREE.Mesh(
+    track(new THREE.BoxGeometry(1.44, 0.54, 0.04)),
+    trimMat
+  );
+  rearBulkhead.position.set(0, 0.50, -1.41);
+  defaultBodyGroup.add(rearBulkhead);
+
+  const underFloorChassis = new THREE.Mesh(
+    track(new THREE.BoxGeometry(1.48, 0.075, 2.36)),
+    trimMat
+  );
+  underFloorChassis.position.set(0, 0.195, -0.24);
+  defaultBodyGroup.add(underFloorChassis);
 
   // Recessed Dark Wheel-Well Arch Liners framing the upper half of each tire
   const wellGeo = track(
@@ -771,10 +877,10 @@ export function buildCarVisualRig(
 
   // Lower Dash Bulkhead + Upper Sloped Alcantara Dash Deck + Windshield Defroster Grille
   const dashLower = new THREE.Mesh(
-    track(new THREE.BoxGeometry(1.44, 0.24, 0.42)),
+    track(new THREE.BoxGeometry(1.44, 0.24, 0.40)),
     interiorMat
   );
-  dashLower.position.set(0, 0.64, 0.62);
+  dashLower.position.set(0, 0.64, 0.65);
   defaultBodyGroup.add(dashLower);
 
   const dashUpper = new THREE.Mesh(
@@ -855,7 +961,7 @@ export function buildCarVisualRig(
     track(new THREE.BoxGeometry(0.385, 0.185, 0.025)),
     carbonMat
   );
-  clusterBezel.position.set(0.36, 0.815, 0.422);
+  clusterBezel.position.set(0.36, 0.815, 0.428);
   clusterBezel.rotation.x = 0.15;
   defaultBodyGroup.add(clusterBezel);
 
@@ -882,7 +988,7 @@ export function buildCarVisualRig(
   );
   chronoFace.position.set(0, 0.884, 0.542);
   chronoFace.rotation.y = Math.PI;
-  chronoFace.rotation.x = 0.12;
+  chronoFace.rotation.x = -0.12;
   defaultBodyGroup.add(chronoFace);
 
   const chronoNeedlePivot = new THREE.Group();
@@ -1160,7 +1266,7 @@ export function buildCarVisualRig(
     track(new THREE.BoxGeometry(0.245, 0.158, 0.02)),
     carbonMat
   );
-  infotainBezel.position.set(0, 0.78, 0.426);
+  infotainBezel.position.set(0, 0.78, 0.428);
   infotainBezel.rotation.x = 0.22;
   defaultBodyGroup.add(infotainBezel);
 
@@ -1169,7 +1275,7 @@ export function buildCarVisualRig(
       track(new THREE.CylinderGeometry(0.022, 0.024, 0.024, 18)),
       brushedMetalMat
     );
-    dial.rotation.x = Math.PI / 2 - 0.26;
+    dial.rotation.x = -Math.PI / 2 + 0.26;
     dial.position.set(dx, 0.655, 0.345);
     defaultBodyGroup.add(dial);
 
@@ -1178,8 +1284,8 @@ export function buildCarVisualRig(
       trimMat
     );
     dialFace.rotation.y = Math.PI;
-    dialFace.rotation.x = 0.26;
-    dialFace.position.set(dx, 0.651, 0.332);
+    dialFace.rotation.x = -0.26;
+    dialFace.position.set(dx, 0.659, 0.332);
     defaultBodyGroup.add(dialFace);
   }
 
@@ -1498,9 +1604,9 @@ export function buildCarVisualRig(
     track(new THREE.PlaneGeometry(0.36, 0.165)),
     dashScreenMat
   );
-  dashScreen.position.set(0.36, 0.815, 0.41);
+  dashScreen.position.set(0.36, 0.815, 0.410);
   dashScreen.rotation.y = Math.PI;
-  dashScreen.rotation.x = 0.15;
+  dashScreen.rotation.x = -0.15;
   defaultBodyGroup.add(dashScreen);
 
   // Center Console 512x320 GT Telemetry & Infotainment Screen
@@ -1515,9 +1621,9 @@ export function buildCarVisualRig(
     track(new THREE.PlaneGeometry(0.22, 0.135)),
     track(new THREE.MeshBasicMaterial({ map: infotainTex }))
   );
-  infotainScreen.position.set(0, 0.78, 0.415);
+  infotainScreen.position.set(0, 0.78, 0.410);
   infotainScreen.rotation.y = Math.PI;
-  infotainScreen.rotation.x = 0.22;
+  infotainScreen.rotation.x = -0.22;
   defaultBodyGroup.add(infotainScreen);
 
   // Sculpted Flat-Bottom Motorsport Steering Wheel + Carbon Paddle Shifters + Animated Column Stalks
