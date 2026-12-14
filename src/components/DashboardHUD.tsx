@@ -78,12 +78,47 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
   const activeSegments = Math.round((rpmPct / 100) * SHIFT_SEGMENTS);
   const gForceAbs = Math.abs(telemetry.lateralG);
 
+  const canStartWithClutch =
+    telemetry.gear === 'P' || telemetry.gear === 'N' || telemetry.clutch >= 0.62;
+  const readyToRestartFromStall = telemetry.engineStalled && canStartWithClutch;
+
   if (zenMode) {
     return (
       <div
         onPointerDown={(e) => e.stopPropagation()}
         className="pointer-events-auto absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5"
       >
+        {!telemetry.playerOnFoot && !telemetry.engineRunning && (
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onIgnition();
+            }}
+            onClick={(e) => {
+              if (e.detail === 0) onIgnition();
+            }}
+            className={`min-h-[38px] px-2.5 rounded-xl border font-display font-bold text-xs flex items-center gap-1 touch-none ${
+              telemetry.engineCranking || readyToRestartFromStall
+                ? 'bg-amber-500 text-slate-950 border-amber-300'
+                : telemetry.engineStalled
+                ? 'bg-rose-700 text-white border-rose-400'
+                : 'bg-slate-950/85 text-slate-200 border-white/15'
+            }`}
+          >
+            <Power className="w-3.5 h-3.5" />
+            <span>
+              {telemetry.engineCranking
+                ? 'CRANK'
+                : readyToRestartFromStall
+                ? 'START'
+                : telemetry.engineStalled
+                ? 'STALLED'
+                : 'START'}
+            </span>
+          </button>
+        )}
         <div className="bg-slate-950/85 border border-white/15 rounded-xl px-2.5 min-h-[38px] flex items-center gap-2 text-xs font-telemetry text-white">
           <span className="font-display font-bold text-sm">{Math.round(telemetry.speedKmh)}</span>
           <span className="text-slate-400 text-[10px]">km/h</span>
@@ -132,11 +167,18 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
             <>
               <button
                 type="button"
-                onClick={onIgnition}
-                className={`min-h-[40px] px-2.5 sm:px-3 rounded-xl border font-display font-bold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onIgnition();
+                }}
+                onClick={(e) => {
+                  if (e.detail === 0) onIgnition();
+                }}
+                className={`min-h-[40px] px-2.5 sm:px-3 rounded-xl border font-display font-bold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-none ${
                   telemetry.engineRunning
                     ? 'bg-emerald-600 text-white border-emerald-400'
-                    : telemetry.engineCranking
+                    : telemetry.engineCranking || readyToRestartFromStall
                     ? 'bg-amber-500 text-slate-950 border-amber-300'
                     : telemetry.engineStalled
                     ? 'bg-rose-700 text-white border-rose-400'
@@ -149,6 +191,8 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
                     ? 'ENGINE ON'
                     : telemetry.engineCranking
                     ? 'CRANK'
+                    : readyToRestartFromStall
+                    ? 'START'
                     : telemetry.engineStalled
                     ? 'STALLED'
                     : 'START'}

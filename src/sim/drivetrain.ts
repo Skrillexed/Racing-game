@@ -156,9 +156,9 @@ export function toggleIgnition(
     return 'blocked';
   }
 
-  // Realistic safety: start allowed in P, N, or any gear while Clutch is pressed
-  if (state.gear !== 'P' && state.gear !== 'N' && clutchPedal < 0.72) {
-    state.shiftHint = 'Select P/N or press Clutch to start';
+  // Realistic safety: start allowed in P, N, or any gear while Clutch is held in
+  if (state.gear !== 'P' && state.gear !== 'N' && clutchPedal < 0.62) {
+    state.shiftHint = 'Select P/N or hold Clutch to start';
     state.shiftHintTimer = 2.2;
     return 'blocked';
   }
