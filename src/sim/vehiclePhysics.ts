@@ -490,6 +490,7 @@ export class VehiclePhysicsEngine {
     this.world.step();
 
     // 8. Measure Post-Step Acceleration, Weight Transfer, Body Roll & Tire Slip
+    const postPos = this.chassisBody.translation();
     const postLin = this.chassisBody.linvel();
     const postRot = this.chassisBody.rotation();
     _qChassis.set(postRot.x, postRot.y, postRot.z, postRot.w);
@@ -551,7 +552,11 @@ export class VehiclePhysicsEngine {
           conn.y - suspLen,
           conn.z
         ).applyQuaternion(_qChassis);
-        this.wheelStates[i].worldPos.set(pos.x + localOffset.x, pos.y + localOffset.y, pos.z + localOffset.z);
+        this.wheelStates[i].worldPos.set(
+          postPos.x + localOffset.x,
+          postPos.y + localOffset.y,
+          postPos.z + localOffset.z
+        );
       }
 
       // Spin wheel visually according to road speed + wheelspin when accelerating
