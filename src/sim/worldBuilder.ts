@@ -1319,7 +1319,9 @@ export function buildOpenWorld(
         car.body.setNextKinematicTranslation({ x: 0, y: -80, z: 0 });
         continue;
       }
-      const dir = car.laneOffset > 0 ? 1 : -1;
+      // Right-hand traffic: +prog moves clockwise in XZ (right side is inward/negative offset),
+      // while -prog moves counter-clockwise (right side is outward/positive offset).
+      const dir = car.laneOffset < 0 ? 1 : -1;
       car.progress = (car.progress + (dir * car.speedMs * dt) / hwCircumference + 1) % 1;
       const pNow = sampleHighway(car.progress, car.laneOffset);
       const pAhead = sampleHighway((car.progress + dir * 0.004 + 1) % 1, car.laneOffset);
