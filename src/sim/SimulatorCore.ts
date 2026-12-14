@@ -862,8 +862,13 @@ export class SimulatorCore {
       this.carRig.bodyRollGroup.rotation.x = this.physics.bodyPitchRad;
 
       for (let i = 0; i < 4; i++) {
-        this.carRig.wheels[i].position.copy(this.physics.wheelStates[i].worldPos);
-        this.carRig.wheels[i].quaternion.copy(this.physics.wheelStates[i].worldQuat);
+        const ws = this.physics.wheelStates[i];
+        this.carRig.wheels[i].position.copy(ws.worldPos);
+        this.carRig.wheels[i].quaternion.copy(ws.worldQuat);
+        const cal = this.carRig.wheelCalipers[i];
+        cal.position.copy(ws.worldPos);
+        _qSkid.setFromAxisAngle(_axisYSkid, ws.steering);
+        cal.quaternion.copy(_qCarRot).multiply(_qSkid);
       }
 
       const telemetry = this.physics.getTelemetry(

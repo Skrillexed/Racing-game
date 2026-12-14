@@ -382,3 +382,163 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, 128, 128);
   return configureTex(canvas, 1, true, false);
 }
+
+/**
+ * Hexagonal honeycomb radiator grille pattern for front bumper intakes.
+ */
+export function createGrilleTexture(maxAnisotropy = 4): THREE.CanvasTexture {
+  const [canvas, ctx] = createCanvas(64, 64);
+  ctx.fillStyle = '#07090e';
+  ctx.fillRect(0, 0, 64, 64);
+
+  ctx.strokeStyle = '#1f2937';
+  ctx.lineWidth = 2.2;
+  const r = 8;
+  const h = r * Math.sqrt(3);
+  for (let row = -1; row < 6; row++) {
+    for (let col = -1; col < 6; col++) {
+      const cx = col * r * 1.5;
+      const cy = row * h + (col % 2 === 0 ? 0 : h * 0.5);
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const px = cx + Math.cos(a) * (r * 0.9);
+        const py = cy + Math.sin(a) * (r * 0.9);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+
+  const tex = configureTex(canvas, maxAnisotropy, true, true);
+  tex.repeat.set(8, 2.5);
+  return tex;
+}
+
+/**
+ * Ventilated cross-drilled & slotted steel brake disc face texture.
+ */
+export function createBrakeRotorTexture(maxAnisotropy = 4): THREE.CanvasTexture {
+  const [canvas, ctx] = createCanvas(256, 256);
+  const cx = 128;
+  const cy = 128;
+
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Brushed concentric steel disc surface
+  const grad = ctx.createRadialGradient(cx, cy, 42, cx, cy, 124);
+  grad.addColorStop(0, '#334155');
+  grad.addColorStop(0.35, '#94a3b8');
+  grad.addColorStop(0.75, '#cbd5e1');
+  grad.addColorStop(1, '#64748b');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 122, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Concentric lathe turn rings
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.16)';
+  ctx.lineWidth = 1;
+  for (let r = 56; r < 118; r += 4) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Dark inner hat
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 48, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Cross-drilled cooling holes + curved slots
+  ctx.fillStyle = '#090d14';
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 2.5;
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    for (let ring = 0; ring < 3; ring++) {
+      const rr = 64 + ring * 18;
+      const ra = a + ring * 0.08;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(ra) * rr, cy + Math.sin(ra) * rr, 3.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (i % 2 === 0) {
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 58, cy + Math.sin(a) * 58);
+      ctx.lineTo(cx + Math.cos(a + 0.16) * 114, cy + Math.sin(a + 0.16) * 114);
+      ctx.stroke();
+    }
+  }
+
+  return configureTex(canvas, maxAnisotropy, true, false);
+}
+
+/**
+ * Directional performance tire tread texture.
+ */
+export function createTireTreadTexture(maxAnisotropy = 4): THREE.CanvasTexture {
+  const [canvas, ctx] = createCanvas(128, 128);
+  ctx.fillStyle = '#14161b';
+  ctx.fillRect(0, 0, 128, 128);
+
+  // Circumferential water channels
+  ctx.fillStyle = '#090a0d';
+  for (const x of [24, 52, 76, 104]) {
+    ctx.fillRect(x - 3, 0, 6, 128);
+  }
+
+  // Angled shoulder tread blocks
+  ctx.strokeStyle = '#090a0d';
+  ctx.lineWidth = 4;
+  for (let y = -16; y < 144; y += 16) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(48, y + 12);
+    ctx.moveTo(128, y);
+    ctx.lineTo(80, y + 12);
+    ctx.stroke();
+  }
+
+  const tex = configureTex(canvas, maxAnisotropy, true, true);
+  tex.repeat.set(1, 14);
+  return tex;
+}
+
+/**
+ * Crisp embossed vehicle license plate texture.
+ */
+export function createLicensePlateTexture(
+  plateText = 'APEX GT',
+  bgHex = '#f8fafc',
+  accentHex = '#0284c7'
+): THREE.CanvasTexture {
+  const [canvas, ctx] = createCanvas(256, 64);
+  ctx.fillStyle = bgHex;
+  ctx.fillRect(0, 0, 256, 64);
+
+  ctx.fillStyle = accentHex;
+  ctx.fillRect(0, 0, 28, 64);
+
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, 252, 60);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('AD', 14, 38);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 34px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(plateText, 142, 34);
+
+  return configureTex(canvas, 4, true, false);
+}
+

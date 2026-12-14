@@ -2,14 +2,18 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import {
   createAsphaltTexture,
+  createBrakeRotorTexture,
   createBuildingFacadeTexture,
   createCrosswalkTexture,
   createDirtTexture,
   createGrassTexture,
   createGravelTexture,
+  createGrilleTexture,
+  createLicensePlateTexture,
   createRoadTexture,
   createSignTexture,
   createSurfaceNormalMap,
+  createTireTreadTexture,
   createWetRoughnessMap,
 } from './proceduralTextures';
 import {
@@ -1092,49 +1096,137 @@ export function buildOpenWorld(
     scene.add(rocks);
   }
 
-  // 8. Sculpted AI Traffic Vehicles cruising the Highway Loop
+  // 8. Multi-Archetype Detailed AI Traffic Fleet cruising the Highway Loop
   const trafficGroup = new THREE.Group();
   scene.add(trafficGroup);
   const trafficCars: TrafficCar[] = [];
-  const trafficColors = [0x2563eb, 0xeab308, 0xf8fafc, 0x10b981, 0x64748b, 0xbe123c];
+  const trafficColors = [0x2563eb, 0xd97706, 0xe2e8f0, 0x059669, 0x475569, 0xbe123c];
 
-  // Shared extruded traffic sedan silhouette
-  const tShape = new THREE.Shape();
-  tShape.moveTo(2.15, 0.18);
-  tShape.lineTo(2.18, 0.44);
-  tShape.lineTo(1.98, 0.62);
-  tShape.lineTo(1.05, 0.74);
-  tShape.lineTo(0.55, 1.18);
-  tShape.lineTo(-1.05, 1.18);
-  tShape.lineTo(-1.82, 0.76);
-  tShape.lineTo(-2.12, 0.68);
-  tShape.lineTo(-2.14, 0.24);
-  tShape.lineTo(2.15, 0.18);
-
-  const tBodyGeo = track(
-    new THREE.ExtrudeGeometry(tShape, {
+  // Archetype 0: Executive Sedan
+  const sedanShape = new THREE.Shape();
+  sedanShape.moveTo(2.16, 0.19);
+  sedanShape.lineTo(2.20, 0.45);
+  sedanShape.lineTo(1.98, 0.64);
+  sedanShape.lineTo(1.06, 0.76);
+  sedanShape.lineTo(0.52, 1.24);
+  sedanShape.lineTo(-0.98, 1.24);
+  sedanShape.lineTo(-1.76, 0.80);
+  sedanShape.lineTo(-2.14, 0.72);
+  sedanShape.lineTo(-2.16, 0.22);
+  sedanShape.lineTo(2.16, 0.19);
+  const sedanGeo = track(
+    new THREE.ExtrudeGeometry(sedanShape, {
       depth: 1.66,
       bevelEnabled: true,
-      bevelThickness: 0.05,
-      bevelSize: 0.04,
-      bevelSegments: 2,
+      bevelThickness: 0.055,
+      bevelSize: 0.045,
+      bevelSegments: 3,
     })
   );
-  tBodyGeo.rotateY(-Math.PI / 2);
-  tBodyGeo.translate(0.83, 0, 0);
-  tBodyGeo.computeVertexNormals();
+  sedanGeo.rotateY(-Math.PI / 2);
+  sedanGeo.translate(0.83, 0, 0);
+  sedanGeo.computeVertexNormals();
+
+  // Archetype 1: Urban SUV / Crossover
+  const suvShape = new THREE.Shape();
+  suvShape.moveTo(2.18, 0.24);
+  suvShape.lineTo(2.22, 0.56);
+  suvShape.lineTo(2.00, 0.82);
+  suvShape.lineTo(1.12, 0.94);
+  suvShape.lineTo(0.56, 1.48);
+  suvShape.lineTo(-1.66, 1.48);
+  suvShape.lineTo(-2.14, 0.92);
+  suvShape.lineTo(-2.18, 0.30);
+  suvShape.lineTo(2.18, 0.24);
+  const suvGeo = track(
+    new THREE.ExtrudeGeometry(suvShape, {
+      depth: 1.72,
+      bevelEnabled: true,
+      bevelThickness: 0.06,
+      bevelSize: 0.05,
+      bevelSegments: 3,
+    })
+  );
+  suvGeo.rotateY(-Math.PI / 2);
+  suvGeo.translate(0.86, 0, 0);
+  suvGeo.computeVertexNormals();
+
+  // Archetype 2: Fastback GT Coupe
+  const coupeShape = new THREE.Shape();
+  coupeShape.moveTo(2.22, 0.17);
+  coupeShape.lineTo(2.25, 0.38);
+  coupeShape.lineTo(2.04, 0.58);
+  coupeShape.lineTo(1.10, 0.72);
+  coupeShape.lineTo(0.42, 1.15);
+  coupeShape.lineTo(-0.82, 1.15);
+  coupeShape.lineTo(-1.95, 0.74);
+  coupeShape.lineTo(-2.20, 0.68);
+  coupeShape.lineTo(-2.21, 0.22);
+  coupeShape.lineTo(2.22, 0.17);
+  const coupeGeo = track(
+    new THREE.ExtrudeGeometry(coupeShape, {
+      depth: 1.70,
+      bevelEnabled: true,
+      bevelThickness: 0.055,
+      bevelSize: 0.045,
+      bevelSegments: 3,
+    })
+  );
+  coupeGeo.rotateY(-Math.PI / 2);
+  coupeGeo.translate(0.85, 0, 0);
+  coupeGeo.computeVertexNormals();
 
   const tGlassMat = track(
-    new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.08, metalness: 0.4 })
+    new THREE.MeshPhysicalMaterial({
+      color: 0x0b1220,
+      roughness: 0.06,
+      metalness: 0.25,
+      clearcoat: 1.0,
+    })
   );
-  const tWheelMat = track(new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.85 }));
+  const tTrimMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.72, metalness: 0.2 })
+  );
+  const tGrilleMat = track(
+    new THREE.MeshStandardMaterial({
+      map: track(createGrilleTexture(4)),
+      color: 0xffffff,
+      metalness: 0.4,
+      roughness: 0.55,
+    })
+  );
+  const tChromeMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.92, roughness: 0.15 })
+  );
+  const tWheelMat = track(
+    new THREE.MeshStandardMaterial({
+      map: track(createTireTreadTexture(4)),
+      color: 0xffffff,
+      roughness: 0.86,
+    })
+  );
   const tRimMat = track(
-    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.25 })
+    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.9, roughness: 0.2 })
+  );
+  const tDiscMat = track(
+    new THREE.MeshStandardMaterial({
+      map: track(createBrakeRotorTexture(2)),
+      color: 0xffffff,
+      metalness: 0.8,
+      roughness: 0.3,
+    })
   );
   const tHeadlightMat = track(
     new THREE.MeshStandardMaterial({
       color: 0xfef9c3,
       emissive: 0xfef08a,
+      emissiveIntensity: 1.7,
+    })
+  );
+  const tDrlMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      emissive: 0xe0f2fe,
       emissiveIntensity: 1.5,
     })
   );
@@ -1142,57 +1234,214 @@ export function buildOpenWorld(
     new THREE.MeshStandardMaterial({
       color: 0xef4444,
       emissive: 0xef4444,
-      emissiveIntensity: 1.8,
+      emissiveIntensity: 1.9,
     })
   );
 
-  const wGeo = track(new THREE.CylinderGeometry(0.34, 0.34, 0.23, 14));
-  wGeo.rotateZ(Math.PI / 2);
-  const rimCapGeo = track(new THREE.CylinderGeometry(0.21, 0.21, 0.245, 12));
-  rimCapGeo.rotateZ(Math.PI / 2);
+  const wGeoSedan = track(new THREE.CylinderGeometry(0.34, 0.34, 0.23, 20));
+  wGeoSedan.rotateZ(Math.PI / 2);
+  const wGeoSuv = track(new THREE.CylinderGeometry(0.38, 0.38, 0.25, 20));
+  wGeoSuv.rotateZ(Math.PI / 2);
+
+  const tSpokeGeo = track(new THREE.BoxGeometry(0.025, 0.22, 0.026));
+  const tDiscGeo = track(new THREE.CircleGeometry(0.20, 16));
+  tDiscGeo.rotateY(Math.PI / 2);
+  const tHubGeo = track(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 12));
+  tHubGeo.rotateZ(Math.PI / 2);
+  const tWellGeo = track(new THREE.CylinderGeometry(0.41, 0.41, 0.28, 16, 1, false, 0, Math.PI));
+  tWellGeo.rotateZ(Math.PI / 2);
 
   for (let i = 0; i < 6; i++) {
+    const archetype = i % 3; // 0: Sedan, 1: SUV, 2: Fastback Coupe
+    const isSuv = archetype === 1;
+    const isCoupe = archetype === 2;
     const cg = new THREE.Group();
+
     const carMat = track(
       new THREE.MeshPhysicalMaterial({
         color: trafficColors[i % trafficColors.length],
-        metalness: 0.6,
-        roughness: 0.25,
-        clearcoat: 0.85,
+        metalness: 0.7,
+        roughness: 0.22,
+        clearcoat: 0.95,
+        clearcoatRoughness: 0.08,
       })
     );
 
-    const hull = new THREE.Mesh(tBodyGeo, carMat);
+    const hullGeo = archetype === 0 ? sedanGeo : isSuv ? suvGeo : coupeGeo;
+    const hull = new THREE.Mesh(hullGeo, carMat);
     hull.castShadow = !isSoftwareGl;
     cg.add(hull);
 
-    // Tinted cabin windows inset
-    const ws = new THREE.Mesh(track(new THREE.BoxGeometry(1.42, 0.36, 1.55)), tGlassMat);
-    ws.position.set(0, 0.96, -0.2);
-    cg.add(ws);
+    // Lower Bumper Skirt / Cladding
+    const skirt = new THREE.Mesh(
+      track(new THREE.BoxGeometry(isSuv ? 1.84 : 1.78, isSuv ? 0.14 : 0.07, 4.44)),
+      tTrimMat
+    );
+    skirt.position.set(0, isSuv ? 0.24 : 0.18, 0);
+    cg.add(skirt);
 
+    // Wheel-Well Arch Liners
+    for (const [wx, wz] of [
+      [0.78, 1.32],
+      [-0.78, 1.32],
+      [0.78, -1.32],
+      [-0.78, -1.32],
+    ]) {
+      const well = new THREE.Mesh(tWellGeo, tTrimMat);
+      well.position.set(wx, isSuv ? 0.38 : 0.34, wz);
+      well.rotation.x = -Math.PI / 2;
+      cg.add(well);
+    }
+
+    // Sloped Front Windshield, Rear Glass, Side Windows & B-Pillars
+    const roofTop = isSuv ? 1.50 : isCoupe ? 1.18 : 1.27;
+    const wsFront = new THREE.Mesh(
+      track(new THREE.PlaneGeometry(1.44, isSuv ? 0.74 : 0.78)),
+      tGlassMat
+    );
+    wsFront.position.set(0, isSuv ? 1.24 : 1.00, isSuv ? 0.85 : 0.80);
+    wsFront.rotation.x = -Math.PI / 2 + (isSuv ? 0.74 : 0.62);
+    cg.add(wsFront);
+
+    const wsRear = new THREE.Mesh(
+      track(new THREE.PlaneGeometry(1.42, isSuv ? 0.68 : 0.86)),
+      tGlassMat
+    );
+    wsRear.position.set(0, isSuv ? 1.24 : 1.00, isSuv ? -1.91 : -1.38);
+    wsRear.rotation.x = -Math.PI / 2 - (isSuv ? 0.92 : 0.54);
+    cg.add(wsRear);
+
+    for (const sx of [-1, 1]) {
+      const sideGlass = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.02, isSuv ? 0.38 : 0.30, isSuv ? 2.0 : 1.52)),
+        tGlassMat
+      );
+      sideGlass.position.set(sx * (isSuv ? 0.89 : 0.86), roofTop - 0.24, isSuv ? -0.45 : -0.24);
+      cg.add(sideGlass);
+
+      // B-Pillar divider
+      const bPil = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.03, isSuv ? 0.42 : 0.34, 0.11)),
+        tTrimMat
+      );
+      bPil.position.set(sx * (isSuv ? 0.895 : 0.865), roofTop - 0.24, -0.20);
+      cg.add(bPil);
+
+      // Side Wing Mirrors + Chrome Door Handles
+      const mirror = new THREE.Mesh(track(new THREE.BoxGeometry(0.16, 0.08, 0.12)), carMat);
+      mirror.position.set(sx * 0.96, isSuv ? 0.98 : 0.82, 0.56);
+      cg.add(mirror);
+
+      const handle = new THREE.Mesh(track(new THREE.BoxGeometry(0.025, 0.035, 0.16)), tChromeMat);
+      handle.position.set(sx * 0.905, isSuv ? 0.80 : 0.66, -0.35);
+      cg.add(handle);
+    }
+
+    // Roof Shark-Fin Antenna + SUV Roof Rails / Coupe Ducktail Spoiler
+    const antenna = new THREE.Mesh(track(new THREE.BoxGeometry(0.03, 0.07, 0.16)), tTrimMat);
+    antenna.position.set(0, roofTop + 0.05, isSuv ? -1.35 : -0.78);
+    antenna.rotation.x = -0.3;
+    cg.add(antenna);
+
+    if (isSuv) {
+      for (const rx of [-0.58, 0.58]) {
+        const rail = new THREE.Mesh(track(new THREE.BoxGeometry(0.04, 0.045, 1.85)), tChromeMat);
+        rail.position.set(rx, roofTop + 0.05, -0.58);
+        cg.add(rail);
+      }
+    } else if (isCoupe) {
+      const wing = new THREE.Mesh(track(new THREE.BoxGeometry(1.56, 0.035, 0.22)), tTrimMat);
+      wing.position.set(0, 0.82, -2.14);
+      wing.rotation.x = 0.12;
+      cg.add(wing);
+    }
+
+    // Front Honeycomb Grille + License Plate + Rear Dual Exhausts
+    const tGrille = new THREE.Mesh(
+      track(new THREE.BoxGeometry(1.02, isSuv ? 0.28 : 0.18, 0.07)),
+      tGrilleMat
+    );
+    tGrille.position.set(0, isSuv ? 0.54 : 0.38, 2.24);
+    cg.add(tGrille);
+
+    const tPlateTex = track(
+      createLicensePlateTexture(
+        `HD-${104 + i * 17}`,
+        '#f8fafc',
+        archetype === 2 ? '#dc2626' : '#0284c7'
+      )
+    );
+    const tPlateMat = track(new THREE.MeshStandardMaterial({ map: tPlateTex, roughness: 0.4 }));
+    const fPlate = new THREE.Mesh(track(new THREE.BoxGeometry(0.42, 0.10, 0.015)), tPlateMat);
+    fPlate.position.set(0, isSuv ? 0.36 : 0.28, 2.28);
+    cg.add(fPlate);
+    const rPlate = new THREE.Mesh(track(new THREE.BoxGeometry(0.42, 0.10, 0.015)), tPlateMat);
+    rPlate.position.set(0, isSuv ? 0.54 : 0.44, -2.23);
+    rPlate.rotation.y = Math.PI;
+    cg.add(rPlate);
+
+    for (const ex of [-0.52, 0.52]) {
+      const pipe = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(0.04, 0.044, 0.14, 10)),
+        tChromeMat
+      );
+      pipe.rotation.x = Math.PI / 2;
+      pipe.position.set(ex, isSuv ? 0.26 : 0.21, -2.23);
+      cg.add(pipe);
+    }
+
+    // Multi-Element Headlights, DRLs & Taillights
+    for (const sx of [-0.62, 0.62]) {
+      const hlBox = new THREE.Mesh(track(new THREE.BoxGeometry(0.32, 0.11, 0.07)), tTrimMat);
+      hlBox.position.set(sx, isSuv ? 0.66 : 0.50, 2.22);
+      cg.add(hlBox);
+
+      const hl = new THREE.Mesh(track(new THREE.BoxGeometry(0.26, 0.07, 0.08)), tHeadlightMat);
+      hl.position.set(sx, isSuv ? 0.67 : 0.51, 2.23);
+      cg.add(hl);
+
+      const drl = new THREE.Mesh(track(new THREE.BoxGeometry(0.30, 0.018, 0.085)), tDrlMat);
+      drl.position.set(sx, isSuv ? 0.61 : 0.46, 2.235);
+      cg.add(drl);
+
+      const tl = new THREE.Mesh(track(new THREE.BoxGeometry(0.36, 0.08, 0.065)), tTaillightMat);
+      tl.position.set(sx, isSuv ? 0.76 : 0.58, -2.21);
+      cg.add(tl);
+    }
+
+    // Spinning 5-Spoke Alloy Wheels + Cross-Drilled Brake Discs
     const carWheels: THREE.Mesh[] = [];
+    const wheelY = isSuv ? 0.38 : 0.34;
     for (const [wx, wz] of [
       [0.88, 1.32],
       [-0.88, 1.32],
       [0.88, -1.32],
       [-0.88, -1.32],
     ]) {
-      const wm = new THREE.Mesh(wGeo, tWheelMat);
-      wm.position.set(wx, 0.34, wz);
-      const rc = new THREE.Mesh(rimCapGeo, tRimMat);
-      wm.add(rc);
+      const isLeft = wx > 0;
+      const outer = isLeft ? 1 : -1;
+      const wm = new THREE.Mesh(isSuv ? wGeoSuv : wGeoSedan, tWheelMat);
+      wm.position.set(wx, wheelY, wz);
+
+      const disc = new THREE.Mesh(tDiscGeo, tDiscMat);
+      disc.position.x = outer * (isSuv ? 0.128 : 0.118);
+      if (!isLeft) disc.rotation.y = Math.PI;
+      wm.add(disc);
+
+      for (let s = 0; s < 5; s++) {
+        const spoke = new THREE.Mesh(tSpokeGeo, tRimMat);
+        const a = (s / 5) * Math.PI * 2;
+        spoke.position.set(outer * (isSuv ? 0.140 : 0.130), Math.cos(a) * 0.11, Math.sin(a) * 0.11);
+        spoke.rotation.x = a;
+        wm.add(spoke);
+      }
+
+      const hub = new THREE.Mesh(tHubGeo, tTrimMat);
+      hub.position.x = outer * (isSuv ? 0.130 : 0.120);
+      wm.add(hub);
+
       cg.add(wm);
       carWheels.push(wm);
-    }
-
-    for (const sx of [-0.6, 0.6]) {
-      const hl = new THREE.Mesh(track(new THREE.BoxGeometry(0.28, 0.1, 0.06)), tHeadlightMat);
-      hl.position.set(sx, 0.5, 2.19);
-      cg.add(hl);
-      const tl = new THREE.Mesh(track(new THREE.BoxGeometry(0.34, 0.1, 0.06)), tTaillightMat);
-      tl.position.set(sx, 0.56, -2.14);
-      cg.add(tl);
     }
 
     trafficGroup.add(cg);
