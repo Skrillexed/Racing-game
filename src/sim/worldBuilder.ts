@@ -1102,24 +1102,47 @@ export function buildOpenWorld(
   const trafficCars: TrafficCar[] = [];
   const trafficColors = [0x2563eb, 0xd97706, 0xe2e8f0, 0x059669, 0x475569, 0xbe123c];
 
+  // Helper for wheel-arch silhouette cutouts at z = ±1.32
+  const addTrafficArchBottom = (
+    shape: THREE.Shape,
+    rearBottomZ: number,
+    bottomY: number,
+    archY: number,
+    archR: number,
+    frontBottomZ: number
+  ) => {
+    shape.lineTo(-1.32 - archR, bottomY);
+    shape.lineTo(-1.32 - archR, archY);
+    shape.absarc(-1.32, archY, archR, Math.PI, 0, true);
+    shape.lineTo(-1.32 + archR, bottomY);
+    shape.lineTo(1.32 - archR, bottomY);
+    shape.lineTo(1.32 - archR, archY);
+    shape.absarc(1.32, archY, archR, Math.PI, 0, true);
+    shape.lineTo(1.32 + archR, bottomY);
+    shape.lineTo(frontBottomZ, bottomY);
+    void rearBottomZ;
+  };
+
   // Archetype 0: Executive Sedan
   const sedanShape = new THREE.Shape();
   sedanShape.moveTo(2.16, 0.19);
   sedanShape.lineTo(2.20, 0.45);
-  sedanShape.lineTo(1.98, 0.64);
-  sedanShape.lineTo(1.06, 0.76);
+  sedanShape.lineTo(1.98, 0.66);
+  sedanShape.lineTo(1.32, 0.81);
+  sedanShape.lineTo(0.88, 0.80);
   sedanShape.lineTo(0.52, 1.24);
   sedanShape.lineTo(-0.98, 1.24);
+  sedanShape.lineTo(-1.32, 0.83);
   sedanShape.lineTo(-1.76, 0.80);
   sedanShape.lineTo(-2.14, 0.72);
   sedanShape.lineTo(-2.16, 0.22);
-  sedanShape.lineTo(2.16, 0.19);
+  addTrafficArchBottom(sedanShape, -2.16, 0.19, 0.34, 0.43, 2.16);
   const sedanGeo = track(
     new THREE.ExtrudeGeometry(sedanShape, {
       depth: 1.66,
       bevelEnabled: true,
       bevelThickness: 0.055,
-      bevelSize: 0.045,
+      bevelSize: 0.04,
       bevelSegments: 3,
     })
   );
@@ -1132,18 +1155,19 @@ export function buildOpenWorld(
   suvShape.moveTo(2.18, 0.24);
   suvShape.lineTo(2.22, 0.56);
   suvShape.lineTo(2.00, 0.82);
-  suvShape.lineTo(1.12, 0.94);
+  suvShape.lineTo(1.32, 0.93);
+  suvShape.lineTo(0.90, 0.95);
   suvShape.lineTo(0.56, 1.48);
   suvShape.lineTo(-1.66, 1.48);
   suvShape.lineTo(-2.14, 0.92);
   suvShape.lineTo(-2.18, 0.30);
-  suvShape.lineTo(2.18, 0.24);
+  addTrafficArchBottom(suvShape, -2.18, 0.24, 0.38, 0.48, 2.18);
   const suvGeo = track(
     new THREE.ExtrudeGeometry(suvShape, {
       depth: 1.72,
       bevelEnabled: true,
       bevelThickness: 0.06,
-      bevelSize: 0.05,
+      bevelSize: 0.045,
       bevelSegments: 3,
     })
   );
@@ -1155,20 +1179,22 @@ export function buildOpenWorld(
   const coupeShape = new THREE.Shape();
   coupeShape.moveTo(2.22, 0.17);
   coupeShape.lineTo(2.25, 0.38);
-  coupeShape.lineTo(2.04, 0.58);
-  coupeShape.lineTo(1.10, 0.72);
+  coupeShape.lineTo(2.04, 0.60);
+  coupeShape.lineTo(1.32, 0.81);
+  coupeShape.lineTo(0.88, 0.78);
   coupeShape.lineTo(0.42, 1.15);
   coupeShape.lineTo(-0.82, 1.15);
-  coupeShape.lineTo(-1.95, 0.74);
+  coupeShape.lineTo(-1.32, 0.84);
+  coupeShape.lineTo(-1.95, 0.78);
   coupeShape.lineTo(-2.20, 0.68);
   coupeShape.lineTo(-2.21, 0.22);
-  coupeShape.lineTo(2.22, 0.17);
+  addTrafficArchBottom(coupeShape, -2.21, 0.17, 0.34, 0.43, 2.22);
   const coupeGeo = track(
     new THREE.ExtrudeGeometry(coupeShape, {
       depth: 1.70,
       bevelEnabled: true,
       bevelThickness: 0.055,
-      bevelSize: 0.045,
+      bevelSize: 0.04,
       bevelSegments: 3,
     })
   );
@@ -1186,6 +1212,14 @@ export function buildOpenWorld(
   );
   const tTrimMat = track(
     new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.72, metalness: 0.2 })
+  );
+  const tWellMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x0a0d12,
+      roughness: 0.9,
+      metalness: 0.1,
+      side: THREE.DoubleSide,
+    })
   );
   const tGrilleMat = track(
     new THREE.MeshStandardMaterial({
@@ -1248,8 +1282,10 @@ export function buildOpenWorld(
   tDiscGeo.rotateY(Math.PI / 2);
   const tHubGeo = track(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 12));
   tHubGeo.rotateZ(Math.PI / 2);
-  const tWellGeo = track(new THREE.CylinderGeometry(0.41, 0.41, 0.28, 16, 1, false, 0, Math.PI));
+  const tWellGeo = track(new THREE.CylinderGeometry(0.40, 0.40, 0.30, 18, 1, true, 0, Math.PI));
   tWellGeo.rotateZ(Math.PI / 2);
+  const tWellGeoSuv = track(new THREE.CylinderGeometry(0.44, 0.44, 0.32, 18, 1, true, 0, Math.PI));
+  tWellGeoSuv.rotateZ(Math.PI / 2);
 
   for (let i = 0; i < 6; i++) {
     const archetype = i % 3; // 0: Sedan, 1: SUV, 2: Fastback Coupe
@@ -1272,24 +1308,30 @@ export function buildOpenWorld(
     hull.castShadow = !isSoftwareGl;
     cg.add(hull);
 
-    // Lower Bumper Skirt / Cladding
-    const skirt = new THREE.Mesh(
-      track(new THREE.BoxGeometry(isSuv ? 1.84 : 1.78, isSuv ? 0.14 : 0.07, 4.44)),
+    // Inner Dark Chassis Core behind wheels + Lower Rocker Skirt between axles
+    const innerCore = new THREE.Mesh(
+      track(new THREE.BoxGeometry(1.16, 0.48, 4.02)),
       tTrimMat
     );
-    skirt.position.set(0, isSuv ? 0.24 : 0.18, 0);
+    innerCore.position.set(0, isSuv ? 0.54 : 0.46, 0);
+    cg.add(innerCore);
+
+    const skirt = new THREE.Mesh(
+      track(new THREE.BoxGeometry(isSuv ? 1.82 : 1.76, isSuv ? 0.12 : 0.07, 1.66)),
+      tTrimMat
+    );
+    skirt.position.set(0, isSuv ? 0.26 : 0.19, 0);
     cg.add(skirt);
 
     // Wheel-Well Arch Liners
     for (const [wx, wz] of [
-      [0.78, 1.32],
-      [-0.78, 1.32],
-      [0.78, -1.32],
-      [-0.78, -1.32],
+      [0.74, 1.32],
+      [-0.74, 1.32],
+      [0.74, -1.32],
+      [-0.74, -1.32],
     ]) {
-      const well = new THREE.Mesh(tWellGeo, tTrimMat);
+      const well = new THREE.Mesh(isSuv ? tWellGeoSuv : tWellGeo, tWellMat);
       well.position.set(wx, isSuv ? 0.38 : 0.34, wz);
-      well.rotation.x = -Math.PI / 2;
       cg.add(well);
     }
 

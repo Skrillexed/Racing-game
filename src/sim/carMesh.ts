@@ -44,6 +44,7 @@ export function buildCarVisualRig(
   root.add(bodyRollGroup);
 
   const defaultBodyGroup = new THREE.Group();
+  defaultBodyGroup.position.y = -0.56;
   const customBodyGroup = new THREE.Group();
   customBodyGroup.visible = false;
   bodyRollGroup.add(defaultBodyGroup);
@@ -97,6 +98,15 @@ export function buildCarVisualRig(
       color: 0x0f1217,
       metalness: 0.25,
       roughness: 0.72,
+    })
+  );
+
+  const wellLinerMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x0a0d12,
+      metalness: 0.12,
+      roughness: 0.9,
+      side: THREE.DoubleSide,
     })
   );
 
@@ -214,30 +224,44 @@ export function buildCarVisualRig(
     })
   );
 
-  // 1. Sculpted Sports GT Chassis Silhouette
+  // 1. Sculpted Sports GT Chassis Silhouette with True Wheel-Arch Cutouts
+  const archR = 0.435;
+  const archY = 0.34;
   const bodyShape = new THREE.Shape();
-  bodyShape.moveTo(2.29, 0.14);
-  bodyShape.lineTo(2.33, 0.34);
-  bodyShape.lineTo(2.16, 0.56);
-  bodyShape.lineTo(1.16, 0.74);
-  bodyShape.lineTo(0.45, 0.78);
-  bodyShape.lineTo(-1.84, 0.82);
-  bodyShape.lineTo(-2.23, 0.74);
-  bodyShape.lineTo(-2.28, 0.30);
-  bodyShape.lineTo(-2.12, 0.14);
-  bodyShape.lineTo(2.29, 0.14);
+  bodyShape.moveTo(1.34 + archR, 0.16);
+  bodyShape.lineTo(2.28, 0.16);
+  bodyShape.lineTo(2.33, 0.36);
+  bodyShape.lineTo(2.16, 0.58);
+  bodyShape.lineTo(1.72, 0.77);
+  bodyShape.lineTo(1.34, 0.84);
+  bodyShape.lineTo(0.94, 0.82);
+  bodyShape.lineTo(0.45, 0.83);
+  bodyShape.lineTo(-0.90, 0.86);
+  bodyShape.lineTo(-1.34, 0.88);
+  bodyShape.lineTo(-1.82, 0.85);
+  bodyShape.lineTo(-2.23, 0.76);
+  bodyShape.lineTo(-2.28, 0.32);
+  bodyShape.lineTo(-2.12, 0.17);
+  bodyShape.lineTo(-1.34 - archR, 0.17);
+  bodyShape.lineTo(-1.34 - archR, archY);
+  bodyShape.absarc(-1.34, archY, archR, Math.PI, 0, true);
+  bodyShape.lineTo(-1.34 + archR, 0.16);
+  bodyShape.lineTo(1.34 - archR, 0.16);
+  bodyShape.lineTo(1.34 - archR, archY);
+  bodyShape.absarc(1.34, archY, archR, Math.PI, 0, true);
+  bodyShape.lineTo(1.34 + archR, 0.16);
 
   const bodyExtrude = track(
     new THREE.ExtrudeGeometry(bodyShape, {
-      depth: 1.72,
+      depth: 1.74,
       bevelEnabled: true,
-      bevelThickness: 0.065,
-      bevelSize: 0.055,
+      bevelThickness: 0.045,
+      bevelSize: 0.035,
       bevelSegments: 4,
     })
   );
   bodyExtrude.rotateY(-Math.PI / 2);
-  bodyExtrude.translate(0.86, 0, 0);
+  bodyExtrude.translate(0.87, 0, 0);
   bodyExtrude.computeVertexNormals();
 
   const lowerBodyMesh = new THREE.Mesh(bodyExtrude, paintMat);
@@ -245,28 +269,37 @@ export function buildCarVisualRig(
   lowerBodyMesh.receiveShadow = true;
   defaultBodyGroup.add(lowerBodyMesh);
 
-  // Recessed Dark Wheel-Well Arch Liners (visible behind spokes & when walking on foot)
-  const wellGeo = track(new THREE.CylinderGeometry(0.41, 0.41, 0.30, 20, 1, false, 0, Math.PI));
+  // Inner Dark Chassis Tub (prevents seeing through car across open wheel wells)
+  const innerTub = new THREE.Mesh(
+    track(new THREE.BoxGeometry(1.16, 0.56, 4.18)),
+    trimMat
+  );
+  innerTub.position.set(0, 0.48, 0.02);
+  defaultBodyGroup.add(innerTub);
+
+  // Recessed Dark Wheel-Well Arch Liners framing the upper half of each tire
+  const wellGeo = track(
+    new THREE.CylinderGeometry(0.405, 0.405, 0.34, 24, 1, true, 0, Math.PI)
+  );
   wellGeo.rotateZ(Math.PI / 2);
   for (const [wx, wz] of [
-    [0.77, 1.34],
-    [-0.77, 1.34],
-    [0.77, -1.34],
-    [-0.77, -1.34],
+    [0.75, 1.34],
+    [-0.75, 1.34],
+    [0.75, -1.34],
+    [-0.75, -1.34],
   ]) {
-    const well = new THREE.Mesh(wellGeo, trimMat);
-    well.position.set(wx, 0.32, wz);
-    well.rotation.x = -Math.PI / 2;
+    const well = new THREE.Mesh(wellGeo, wellLinerMat);
+    well.position.set(wx, 0.34, wz);
     defaultBodyGroup.add(well);
   }
 
   // Sculpted Hood Power Dome, Crease Ridges & Carbon Heat Extractor Vents
   const hoodBulge = new THREE.Mesh(
-    track(new THREE.BoxGeometry(1.12, 0.055, 1.12)),
+    track(new THREE.BoxGeometry(1.10, 0.055, 1.12)),
     paintMat
   );
-  hoodBulge.position.set(0, 0.70, 1.50);
-  hoodBulge.rotation.x = 0.135;
+  hoodBulge.position.set(0, 0.76, 1.50);
+  hoodBulge.rotation.x = 0.11;
   hoodBulge.castShadow = true;
   defaultBodyGroup.add(hoodBulge);
 
@@ -275,21 +308,21 @@ export function buildCarVisualRig(
       track(new THREE.BoxGeometry(0.28, 0.032, 0.32)),
       carbonMat
     );
-    hoodVent.position.set(hx, 0.728, 1.44);
-    hoodVent.rotation.x = 0.135;
+    hoodVent.position.set(hx, 0.788, 1.44);
+    hoodVent.rotation.x = 0.11;
     defaultBodyGroup.add(hoodVent);
 
     const ventMesh = new THREE.Mesh(
       track(new THREE.BoxGeometry(0.24, 0.036, 0.24)),
       grilleMat
     );
-    ventMesh.position.set(hx, 0.731, 1.44);
-    ventMesh.rotation.x = 0.135;
+    ventMesh.position.set(hx, 0.791, 1.44);
+    ventMesh.rotation.x = 0.11;
     defaultBodyGroup.add(ventMesh);
   }
 
-  // Wheel Arch Fender Flares + Side Skirts + Front Aero Canards
-  const flareGeo = track(new THREE.TorusGeometry(0.425, 0.044, 10, 22, Math.PI));
+  // Wheel Arch Fender Flares tracing the open wheel cutouts
+  const flareGeo = track(new THREE.TorusGeometry(0.405, 0.036, 10, 24, Math.PI));
   flareGeo.rotateY(Math.PI / 2);
   for (const [fx, fz] of [
     [0.895, 1.34],
@@ -362,31 +395,38 @@ export function buildCarVisualRig(
   fuelCap.position.set(-0.922, 0.66, -1.62);
   defaultBodyGroup.add(fuelCap);
 
-  // Carbon-Fiber Front Splitter + Support Rods + Aero Canards + Side Rocker Extensions
-  const splitter = new THREE.Mesh(
-    track(new THREE.BoxGeometry(1.90, 0.048, 4.65)),
+  // Carbon-Fiber Front Splitter + Undertray + Support Rods + Aero Canards + Side Rocker Extensions
+  const frontSplitter = new THREE.Mesh(
+    track(new THREE.BoxGeometry(1.88, 0.046, 0.56)),
     carbonMat
   );
-  splitter.position.set(0, 0.10, 0.02);
-  splitter.castShadow = true;
-  defaultBodyGroup.add(splitter);
+  frontSplitter.position.set(0, 0.115, 2.08);
+  frontSplitter.castShadow = true;
+  defaultBodyGroup.add(frontSplitter);
+
+  const centerUndertray = new THREE.Mesh(
+    track(new THREE.BoxGeometry(1.16, 0.04, 4.18)),
+    carbonMat
+  );
+  centerUndertray.position.set(0, 0.125, 0.02);
+  defaultBodyGroup.add(centerUndertray);
 
   for (const sx of [-0.42, 0.42]) {
     const rod = new THREE.Mesh(
       track(new THREE.CylinderGeometry(0.008, 0.008, 0.12, 8)),
       chromeMat
     );
-    rod.position.set(sx, 0.15, 2.31);
+    rod.position.set(sx, 0.16, 2.31);
     rod.rotation.x = 0.25;
     defaultBodyGroup.add(rod);
   }
 
-  for (const sx of [-0.94, 0.94]) {
+  for (const sx of [-0.93, 0.93]) {
     const skirtFin = new THREE.Mesh(
-      track(new THREE.BoxGeometry(0.055, 0.11, 2.08)),
+      track(new THREE.BoxGeometry(0.055, 0.095, 1.66)),
       carbonMat
     );
-    skirtFin.position.set(sx, 0.14, 0.0);
+    skirtFin.position.set(sx, 0.145, 0.0);
     defaultBodyGroup.add(skirtFin);
 
     const canard = new THREE.Mesh(
@@ -868,9 +908,9 @@ export function buildCarVisualRig(
   shifterKnob.position.y = 0.145;
   shifterStick.add(shifterKnob);
 
-  // Driver Eye Mount for Cockpit Camera
+  // Driver Eye Mount for Cockpit Camera (aligned with -0.56 body offset)
   const cockpitHeadMount = new THREE.Object3D();
-  cockpitHeadMount.position.set(0.36, 1.07, -0.02);
+  cockpitHeadMount.position.set(0.36, 0.51, -0.02);
   bodyRollGroup.add(cockpitHeadMount);
 
   // 4. Multi-Element Projector Headlights & 3D LED Taillights
@@ -960,22 +1000,22 @@ export function buildCarVisualRig(
   }
 
   const headlightL = new THREE.SpotLight(0xfffbeb, 0, 58, Math.PI / 5, 0.45, 1.4);
-  headlightL.position.set(0.65, 0.55, 2.3);
+  headlightL.position.set(0.65, -0.01, 2.3);
   const targetL = new THREE.Object3D();
-  targetL.position.set(0.55, 0.1, 22);
+  targetL.position.set(0.55, -0.46, 22);
   bodyRollGroup.add(targetL);
   headlightL.target = targetL;
   bodyRollGroup.add(headlightL);
 
   const headlightR = new THREE.SpotLight(0xfffbeb, 0, 58, Math.PI / 5, 0.45, 1.4);
-  headlightR.position.set(-0.65, 0.55, 2.3);
+  headlightR.position.set(-0.65, -0.01, 2.3);
   const targetR = new THREE.Object3D();
-  targetR.position.set(-0.55, 0.1, 22);
+  targetR.position.set(-0.55, -0.46, 22);
   bodyRollGroup.add(targetR);
   headlightR.target = targetR;
   bodyRollGroup.add(headlightR);
 
-  // Soft Contact Shadow beneath chassis
+  // Soft Contact Shadow beneath chassis resting on ground plane
   const shadowTex = track(createContactShadowTexture());
   const contactShadow = new THREE.Mesh(
     track(new THREE.PlaneGeometry(2.85, 5.4)),
@@ -989,7 +1029,7 @@ export function buildCarVisualRig(
     )
   );
   contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.y = -0.34;
+  contactShadow.position.y = -0.555;
   root.add(contactShadow);
 
   scene.add(root);
