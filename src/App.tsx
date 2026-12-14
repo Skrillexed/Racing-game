@@ -34,6 +34,7 @@ const DEFAULT_SETTINGS: SimSettings = {
   showKeyboardHints: true,
   carColor: '#c81e1e',
   showMinimap: true,
+  mouseSteering: false,
 };
 
 const INITIAL_TELEMETRY: VehicleTelemetry = {
@@ -71,7 +72,7 @@ const INITIAL_TELEMETRY: VehicleTelemetry = {
   distanceToCarM: 0,
 };
 
-const GEAR_ORDER: GearState[] = ['R', 'N', '1', '2', '3', '4', '5', '6'];
+const GEAR_ORDER: GearState[] = ['P', 'R', 'N', '1', '2', '3', '4', '5', '6'];
 
 function loadSave(): SavedProgress {
   try {
@@ -119,11 +120,17 @@ export default function App() {
     timeOfDayHours: initialSaveRef.current.settings.timeOfDayHours,
   });
 
-  // Track keyboard state cleanly without fighting touch controls
+  // Track keyboard & mouse state cleanly without fighting touch controls
   const keysRef = useRef<Record<string, boolean>>({});
   const spaceHandbrakeHoldRef = useRef(false);
   const speedKmhRef = useRef(0);
-  const freeLookPtrRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const orbitPtrRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const mouseButtonsRef = useRef<{ left: boolean; right: boolean; middle: boolean }>({
+    left: false,
+    right: false,
+    middle: false,
+  });
+  const mouseHandbrakeHoldRef = useRef(false);
 
   // Mount Three.js + Rapier Simulator once
   useEffect(() => {
@@ -166,11 +173,51 @@ export default function App() {
     return () => clearInterval(id);
   }, [telemetry.odometerKm, telemetry.fuelPct, telemetry.timeOfDayHours, settings]);
 
-  // Sync settings changes into simulator
-  const handleSettingsChange = useCallback((next: SimSettings) => {
-    setSettings(next);
-    simRef.current?.updateSettings(next);
+  const clearMouseDrivingInputs = useCallback(() => {
+    mouseButtonsRef.current = { left: false, right: false, middle: false };
+    orbitPtrRef.current = null;
+    const sim = simRef.current;
+    if (!sim) return;
+    if (!keysRef.current['KeyW'] && !keysRef.current['ArrowUp']) {
+      sim.inputs.throttle = 0;
+    }
+    if (!keysRef.current['KeyS'] && !keysRef.current['ArrowDown']) {
+      sim.inputs.brake = 0;
+    }
+    if (mouseHandbrakeHoldRef.current) {
+      mouseHandbrakeHoldRef.current = false;
+      sim.inputs.handbrake = false;
+    }
+    if (sim.inputs.steeringFromWheel) {
+      sim.inputs.steeringTarget = 0;
+      sim.inputs.steeringFromWheel = false;
+    }
   }, []);
+
+  // Sync settings changes into simulator
+  const handleSettingsChange = useCallback(
+    (next: SimSettings) => {
+      setSettings(next);
+      simRef.current?.updateSettings(next);
+      if (!next.mouseSteering) {
+        clearMouseDrivingInputs();
+      }
+    },
+    [clearMouseDrivingInputs]
+  );
+
+  // Clear active mouse steering/pedals if player exits car or opens a modal
+  useEffect(() => {
+    if (telemetry.playerOnFoot || settingsOpen || importerOpen || soundModalOpen) {
+      clearMouseDrivingInputs();
+    }
+  }, [
+    telemetry.playerOnFoot,
+    settingsOpen,
+    importerOpen,
+    soundModalOpen,
+    clearMouseDrivingInputs,
+  ]);
 
   const handleOpenSettings = useCallback(() => {
     setSettingsOpen(true);
@@ -254,6 +301,27 @@ export default function App() {
     );
   }, []);
 
+  // Smooth Q/E camera yaw rotation while on foot
+  useEffect(() => {
+    let raf = 0;
+    let lastMs = performance.now();
+    const tickLook = (now: number) => {
+      const dt = Math.min(0.05, (now - lastMs) / 1000);
+      lastMs = now;
+      const sim = simRef.current;
+      if (sim && sim.playerOnFoot && !settingsOpen && !importerOpen && !soundModalOpen) {
+        const k = keysRef.current;
+        const lookDir = (k['KeyE'] ? 1 : 0) - (k['KeyQ'] ? 1 : 0);
+        if (lookDir !== 0) {
+          sim.orbitFreeLook(lookDir * dt * 260, 0);
+        }
+      }
+      raf = requestAnimationFrame(tickLook);
+    };
+    raf = requestAnimationFrame(tickLook);
+    return () => cancelAnimationFrame(raf);
+  }, [settingsOpen, importerOpen, soundModalOpen]);
+
   // Keyboard Driving & On-Foot Controls
   useEffect(() => {
     const syncKeyboardInputs = () => {
@@ -272,10 +340,20 @@ export default function App() {
       }
 
       if (k['KeyW'] || k['ArrowUp']) sim.inputs.throttle = 1;
-      else if (k['KeyW'] === false || k['ArrowUp'] === false) sim.inputs.throttle = 0;
+      else if (
+        (k['KeyW'] === false || k['ArrowUp'] === false) &&
+        !(settings.mouseSteering && mouseButtonsRef.current.left)
+      ) {
+        sim.inputs.throttle = 0;
+      }
 
       if (k['KeyS'] || k['ArrowDown']) sim.inputs.brake = 1;
-      else if (k['KeyS'] === false || k['ArrowDown'] === false) sim.inputs.brake = 0;
+      else if (
+        (k['KeyS'] === false || k['ArrowDown'] === false) &&
+        !(settings.mouseSteering && mouseButtonsRef.current.right)
+      ) {
+        sim.inputs.brake = 0;
+      }
 
       if (k['ShiftLeft'] || k['ShiftRight']) sim.inputs.clutch = 1;
       else if (k['ShiftLeft'] === false || k['ShiftRight'] === false) sim.inputs.clutch = 0;
@@ -296,12 +374,20 @@ export default function App() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inFormField = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+      );
+      if (inFormField && e.code !== 'Escape') return;
       if (e.repeat) return;
+
       const sim = simRef.current;
       if (!sim) return;
       sim.audio.unlock();
-
-      keysRef.current[e.code] = true;
 
       if (e.code === 'Escape') {
         if (soundModalOpen) {
@@ -320,6 +406,23 @@ export default function App() {
           sim.setPaused(next);
           return next;
         });
+        return;
+      }
+
+      if (settingsOpen || importerOpen || soundModalOpen) {
+        return;
+      }
+
+      keysRef.current[e.code] = true;
+
+      if (e.code === 'KeyZ') {
+        setZenMode((z) => !z);
+        return;
+      }
+
+      if (e.code === 'KeyM') {
+        const nextMouseSteer = !settings.mouseSteering;
+        handleSettingsChange({ ...settings, mouseSteering: nextMouseSteer });
         return;
       }
 
@@ -355,10 +458,10 @@ export default function App() {
           sim.shiftGear('P');
         } else if (e.code === 'KeyR') {
           sim.shiftGear('R');
-        } else if (e.code === 'KeyN') {
+        } else if (e.code === 'KeyN' || e.code === 'Numpad0') {
           sim.shiftGear('N');
-        } else if (e.code.startsWith('Digit')) {
-          const num = e.code.replace('Digit', '');
+        } else if (e.code.startsWith('Digit') || e.code.startsWith('Numpad')) {
+          const num = e.code.replace('Digit', '').replace('Numpad', '');
           if (['1', '2', '3', '4', '5', '6'].includes(num)) {
             sim.shiftGear(num as GearState);
           }
@@ -366,8 +469,6 @@ export default function App() {
           const idx = GEAR_ORDER.indexOf(telemetry.gear);
           if (idx >= 0 && idx < GEAR_ORDER.length - 1) {
             sim.shiftGear(GEAR_ORDER[idx + 1]);
-          } else if (telemetry.gear === 'P') {
-            sim.shiftGear('R');
           }
         } else if (e.code === 'KeyQ') {
           const idx = GEAR_ORDER.indexOf(telemetry.gear);
@@ -399,6 +500,7 @@ export default function App() {
         spaceHandbrakeHoldRef.current = false;
         simRef.current.inputs.handbrake = false;
       }
+      clearMouseDrivingInputs();
       syncKeyboardInputs();
     };
 
@@ -410,43 +512,125 @@ export default function App() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
     };
-  }, [cycleCamera, importerOpen, soundModalOpen, telemetry.gear]);
+  }, [
+    clearMouseDrivingInputs,
+    cycleCamera,
+    handleSettingsChange,
+    importerOpen,
+    settings,
+    settingsOpen,
+    soundModalOpen,
+    telemetry.gear,
+  ]);
 
-  // Free-Look & On-Foot Canvas Drag & Wheel handlers
+  // Camera Drag-Orbit, Mouse Steering & Scroll Zoom Handlers
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    simRef.current?.audio.unlock();
-    const canOrbit = cameraMode === 'freelook' || Boolean(simRef.current?.playerOnFoot);
-    if (!canOrbit) return;
-    if (freeLookPtrRef.current !== null) return;
-    freeLookPtrRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    const sim = simRef.current;
+    if (!sim) return;
+    sim.audio.unlock();
+    if (settingsOpen || importerOpen || soundModalOpen) return;
+
+    if (settings.mouseSteering && e.pointerType === 'mouse' && !sim.playerOnFoot) {
+      if (e.button === 0) {
+        mouseButtonsRef.current.left = true;
+        sim.inputs.throttle = 1;
+      } else if (e.button === 2) {
+        mouseButtonsRef.current.right = true;
+        sim.inputs.brake = 1;
+        if (orbitPtrRef.current === null) {
+          orbitPtrRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        }
+      } else if (e.button === 1) {
+        e.preventDefault();
+        mouseButtonsRef.current.middle = true;
+        if (speedKmhRef.current > 6) {
+          mouseHandbrakeHoldRef.current = true;
+          sim.inputs.handbrake = true;
+        } else {
+          mouseHandbrakeHoldRef.current = false;
+          sim.inputs.handbrake = !sim.inputs.handbrake;
+        }
+      }
+      return;
+    }
+
+    if (orbitPtrRef.current !== null) return;
+    orbitPtrRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const canOrbit = cameraMode === 'freelook' || Boolean(simRef.current?.playerOnFoot);
-    if (!canOrbit || !freeLookPtrRef.current) return;
-    if (freeLookPtrRef.current.id !== e.pointerId) return;
-    const dx = e.clientX - freeLookPtrRef.current.x;
-    const dy = e.clientY - freeLookPtrRef.current.y;
-    freeLookPtrRef.current.x = e.clientX;
-    freeLookPtrRef.current.y = e.clientY;
-    simRef.current?.orbitFreeLook(dx, dy);
+    const sim = simRef.current;
+    if (!sim || settingsOpen || importerOpen || soundModalOpen) return;
+
+    if (settings.mouseSteering && e.pointerType === 'mouse' && !sim.playerOnFoot) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const raw = ((e.clientX - rect.left) / Math.max(1, rect.width) - 0.5) * 2;
+      const dead = 0.04;
+      const mag = Math.abs(raw);
+      const scaled = mag <= dead ? 0 : (Math.sign(raw) * (mag - dead)) / (1 - dead);
+      const sens = Math.max(0.5, settings.steeringSensitivity);
+      sim.inputs.steeringTarget = Math.max(
+        -1,
+        Math.min(1, scaled * Math.min(1.35, 0.85 + sens * 0.3))
+      );
+      sim.inputs.steeringFromWheel = true;
+
+      if (mouseButtonsRef.current.right && orbitPtrRef.current?.id === e.pointerId) {
+        const dx = e.clientX - orbitPtrRef.current.x;
+        const dy = e.clientY - orbitPtrRef.current.y;
+        orbitPtrRef.current.x = e.clientX;
+        orbitPtrRef.current.y = e.clientY;
+        sim.orbitFreeLook(dx, dy);
+      }
+      return;
+    }
+
+    if (!orbitPtrRef.current || orbitPtrRef.current.id !== e.pointerId) return;
+    const dx = e.clientX - orbitPtrRef.current.x;
+    const dy = e.clientY - orbitPtrRef.current.y;
+    orbitPtrRef.current.x = e.clientX;
+    orbitPtrRef.current.y = e.clientY;
+    sim.orbitFreeLook(dx, dy);
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (freeLookPtrRef.current?.id === e.pointerId) {
-      freeLookPtrRef.current = null;
+    if (orbitPtrRef.current?.id === e.pointerId) {
+      orbitPtrRef.current = null;
+    }
+    if (e.pointerType === 'mouse') {
+      const sim = simRef.current;
+      if (e.button === 0 && mouseButtonsRef.current.left) {
+        mouseButtonsRef.current.left = false;
+        if (sim && !keysRef.current['KeyW'] && !keysRef.current['ArrowUp']) {
+          sim.inputs.throttle = 0;
+        }
+      }
+      if (e.button === 2 && mouseButtonsRef.current.right) {
+        mouseButtonsRef.current.right = false;
+        if (sim && !keysRef.current['KeyS'] && !keysRef.current['ArrowDown']) {
+          sim.inputs.brake = 0;
+        }
+      }
+      if (e.button === 1 && mouseButtonsRef.current.middle) {
+        mouseButtonsRef.current.middle = false;
+        if (sim && mouseHandbrakeHoldRef.current) {
+          mouseHandbrakeHoldRef.current = false;
+          sim.inputs.handbrake = false;
+        }
+      }
     }
   };
 
   return (
     <div
       className="relative w-full h-full bg-slate-950 overflow-hidden select-none touch-none"
+      onContextMenu={(e) => e.preventDefault()}
       onPointerDown={handleCanvasPointerDown}
       onPointerMove={handleCanvasPointerMove}
       onPointerUp={handleCanvasPointerUp}
       onPointerCancel={handleCanvasPointerUp}
       onWheel={(e) => {
-        if (cameraMode === 'freelook' || simRef.current?.playerOnFoot) {
+        if (!settingsOpen && !importerOpen && !soundModalOpen) {
           simRef.current?.zoomFreeLook(e.deltaY);
         }
       }}
@@ -509,10 +693,15 @@ export default function App() {
         visible={ready && !zenMode && settings.showMinimap !== false}
       />
 
-      {/* Free-Look Camera Helper Hint */}
-      {ready && !telemetry.playerOnFoot && cameraMode === 'freelook' && (
-        <div className="pointer-events-none absolute top-24 left-1/2 -translate-x-1/2 z-10 text-[11px] text-slate-200 bg-slate-950/75 px-3 py-1 rounded-lg border border-white/10">
-          Drag screen to orbit camera
+      {/* Free-Look Camera & Mouse Steering Helper Hints */}
+      {ready && !telemetry.playerOnFoot && cameraMode === 'freelook' && !settings.mouseSteering && (
+        <div className="pointer-events-none absolute top-24 [@media(max-height:500px)]:top-[54px] left-1/2 -translate-x-1/2 z-10 text-[11px] text-slate-200 bg-slate-950/75 px-3 py-1 rounded-lg border border-white/10">
+          Drag screen to orbit · Scroll to zoom
+        </div>
+      )}
+      {ready && !telemetry.playerOnFoot && !zenMode && settings.mouseSteering && (
+        <div className="pointer-events-none absolute top-24 [@media(max-height:500px)]:top-[54px] left-1/2 -translate-x-1/2 z-10 text-[11px] text-amber-200 bg-slate-950/80 px-3 py-1 rounded-lg border border-amber-400/35 whitespace-nowrap">
+          Mouse Steer ON (M) · L-Click Gas · R-Click Brake
         </div>
       )}
 
@@ -543,7 +732,7 @@ export default function App() {
 
       {/* Bottom-Left Touch Control: Drag-to-Steer Wheel */}
       {ready && !telemetry.playerOnFoot && (
-        <div className="absolute left-3 sm:left-5 bottom-3 sm:bottom-5 z-20">
+        <div className="absolute left-[max(0.75rem,env(safe-area-inset-left))] sm:left-[max(1.25rem,env(safe-area-inset-left))] bottom-3 sm:bottom-5 [@media(max-height:500px)]:bottom-2 z-20">
           <SteeringWheelControl
             steeringWheelDeg={telemetry.steeringWheelDeg}
             onSteerChange={(norm, active) => {
@@ -558,7 +747,7 @@ export default function App() {
 
       {/* Upper-Right Gear Shifter Panel (below Dashboard) */}
       {ready && !zenMode && !telemetry.playerOnFoot && (
-        <div className="fixed right-2.5 sm:right-3 md:right-4 top-[130px] sm:top-[56px] [@media(max-height:430px)]:top-[50px] [@media(max-height:430px)]:scale-90 origin-top-right z-30">
+        <div className="fixed right-[max(0.625rem,env(safe-area-inset-right))] sm:right-[max(0.75rem,env(safe-area-inset-right))] md:right-[max(1rem,env(safe-area-inset-right))] top-[130px] sm:top-[56px] [@media(max-height:500px)]:top-[48px] [@media(max-height:500px)]:scale-[0.82] origin-top-right z-30">
           <ManualShifter
             currentGear={telemetry.gear}
             clutchPressed={telemetry.clutch}
@@ -569,7 +758,7 @@ export default function App() {
 
       {/* Bottom-Right Touch Controls: Pedals Only */}
       {ready && !telemetry.playerOnFoot && (
-        <div className="absolute right-3 sm:right-5 bottom-3 sm:bottom-5 z-20 flex flex-col items-end">
+        <div className="absolute right-[max(0.75rem,env(safe-area-inset-right))] sm:right-[max(1.25rem,env(safe-area-inset-right))] bottom-3 sm:bottom-5 [@media(max-height:500px)]:bottom-2 z-20 flex flex-col items-end">
           <PedalCluster
             throttle={telemetry.throttle}
             brake={telemetry.brake}

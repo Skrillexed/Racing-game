@@ -55,8 +55,8 @@ export const OnFootControls: React.FC<OnFootControlsProps> = ({
   return (
     <>
       {/* Subtle Orbit Camera Hint */}
-      <div className="pointer-events-none fixed top-24 sm:top-20 left-1/2 -translate-x-1/2 z-10 text-[11px] text-slate-200 bg-slate-950/75 px-3 py-1 rounded-lg border border-white/10 whitespace-nowrap">
-        Drag screen to look · {nearCar ? 'Tap Get In to drive' : `Car ${Math.round(distanceToCarM)}m away`}
+      <div className="pointer-events-none fixed top-28 sm:top-20 [@media(max-height:500px)]:top-[54px] left-1/2 -translate-x-1/2 z-10 text-[11px] [@media(max-height:500px)]:text-[10px] text-slate-200 bg-slate-950/75 px-3 py-1 rounded-lg border border-white/10 whitespace-nowrap">
+        Drag to look · {nearCar ? 'Tap Get In (or F)' : `Car ${Math.round(distanceToCarM)}m away`}
       </div>
 
       {/* Bottom-Left Analog Movement Joystick */}
@@ -84,12 +84,12 @@ export const OnFootControls: React.FC<OnFootControlsProps> = ({
           if (pointerIdRef.current !== e.pointerId) return;
           resetStick();
         }}
-        className="pointer-events-auto fixed left-3.5 sm:left-6 bottom-4 sm:bottom-6 z-20 w-[124px] h-[124px] sm:w-[140px] sm:h-[140px] rounded-full bg-slate-950/80 border-2 border-white/20 flex items-center justify-center touch-none select-none shadow-xl"
+        className="pointer-events-auto fixed left-[max(0.875rem,env(safe-area-inset-left))] sm:left-[max(1.5rem,env(safe-area-inset-left))] bottom-4 sm:bottom-6 [@media(max-height:500px)]:bottom-2.5 z-20 w-[124px] h-[124px] sm:w-[140px] sm:h-[140px] [@media(max-height:500px)]:w-[104px] [@media(max-height:500px)]:h-[104px] rounded-full bg-slate-950/80 border-2 border-white/20 flex items-center justify-center touch-none select-none shadow-xl"
       >
         <div className="absolute inset-3 rounded-full border border-white/10 pointer-events-none" />
         <div
           style={{ transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)` }}
-          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-sky-500 border-2 border-sky-200 shadow-lg flex items-center justify-center pointer-events-none"
+          className="w-12 h-12 sm:w-14 sm:h-14 [@media(max-height:500px)]:w-10 [@media(max-height:500px)]:h-10 rounded-full bg-sky-500 border-2 border-sky-200 shadow-lg flex items-center justify-center pointer-events-none"
         >
           <Footprints className="w-5 h-5 text-slate-950" />
         </div>
@@ -98,7 +98,7 @@ export const OnFootControls: React.FC<OnFootControlsProps> = ({
       {/* Bottom-Right On-Foot Action Cluster */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="pointer-events-auto fixed right-3.5 sm:right-6 bottom-4 sm:bottom-6 z-20 flex flex-col items-end gap-2.5 touch-none select-none"
+        className="pointer-events-auto fixed right-[max(0.875rem,env(safe-area-inset-right))] sm:right-[max(1.5rem,env(safe-area-inset-right))] bottom-4 sm:bottom-6 [@media(max-height:500px)]:bottom-2.5 [@media(max-height:500px)]:scale-90 origin-bottom-right z-20 flex flex-col items-end gap-2.5 touch-none select-none"
       >
         {nearCar ? (
           <button

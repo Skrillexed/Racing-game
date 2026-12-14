@@ -155,13 +155,13 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
   }
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col items-center p-2 sm:p-2.5 gap-1.5">
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col items-center p-2 sm:p-2.5 [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:py-1.5 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-[max(0.45rem,env(safe-area-inset-top))] gap-1.5 [@media(max-height:500px)]:gap-1">
       {/* Top Bar: Left Actions | Center Digital Instrument Cluster | Right Menu */}
-      <div className="w-full flex flex-wrap sm:flex-nowrap items-start justify-between gap-1.5 sm:gap-2">
+      <div className="w-full flex flex-wrap sm:flex-nowrap items-start justify-between gap-1.5 sm:gap-2 [@media(max-height:500px)]:flex-nowrap [@media(max-height:500px)]:gap-1">
         {/* Left Action Cluster */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto order-1 flex items-center gap-1.5"
+          className="pointer-events-auto order-1 flex items-center gap-1.5 [@media(max-height:500px)]:gap-1"
         >
           {!telemetry.playerOnFoot ? (
             <>
@@ -175,7 +175,7 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
                 onClick={(e) => {
                   if (e.detail === 0) onIgnition();
                 }}
-                className={`min-h-[40px] px-2.5 sm:px-3 rounded-xl border font-display font-bold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-none ${
+                className={`min-h-[40px] [@media(max-height:500px)]:min-h-[34px] px-2.5 sm:px-3 [@media(max-height:500px)]:px-2 rounded-xl border font-display font-bold text-xs [@media(max-height:500px)]:text-[11px] flex items-center gap-1.5 [@media(max-height:500px)]:gap-1 transition-colors whitespace-nowrap shrink-0 touch-none ${
                   telemetry.engineRunning
                     ? 'bg-emerald-600 text-white border-emerald-400'
                     : telemetry.engineCranking || readyToRestartFromStall
@@ -202,10 +202,10 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
               <button
                 type="button"
                 onClick={onCycleCamera}
-                className="min-h-[40px] px-2.5 sm:px-3 rounded-xl bg-slate-950/85 border border-white/15 text-slate-100 text-xs font-medium flex items-center gap-1.5 active:bg-slate-800 whitespace-nowrap shrink-0"
+                className="min-h-[40px] [@media(max-height:500px)]:min-h-[34px] px-2.5 sm:px-3 [@media(max-height:500px)]:px-2 rounded-xl bg-slate-950/85 border border-white/15 text-slate-100 text-xs [@media(max-height:500px)]:text-[11px] font-medium flex items-center gap-1.5 [@media(max-height:500px)]:gap-1 active:bg-slate-800 whitespace-nowrap shrink-0"
               >
-                <Camera className="w-4 h-4 text-sky-400" />
-                <span className="capitalize">{cameraMode}</span>
+                <Camera className="w-4 h-4 [@media(max-height:500px)]:w-3.5 [@media(max-height:500px)]:h-3.5 text-sky-400" />
+                <span className="capitalize [@media(max-height:500px)]:hidden md:inline">{cameraMode}</span>
               </button>
             </>
           ) : null}
@@ -220,7 +220,7 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
                   : 'Walk closer to car to get in'
                 : 'Get Out of Car (F)'
             }
-            className={`min-h-[40px] px-2.5 sm:px-3 rounded-xl border font-display font-bold text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+            className={`min-h-[40px] [@media(max-height:500px)]:min-h-[34px] px-2.5 sm:px-3 [@media(max-height:500px)]:px-2 rounded-xl border font-display font-bold text-xs [@media(max-height:500px)]:text-[11px] flex items-center gap-1.5 [@media(max-height:500px)]:gap-1 whitespace-nowrap shrink-0 ${
               telemetry.playerOnFoot
                 ? telemetry.nearCar
                   ? 'bg-sky-500 text-slate-950 border-sky-300'
@@ -230,7 +230,7 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
                 : 'bg-slate-950/75 text-slate-500 border-white/10'
             }`}
           >
-            <DoorOpen className="w-4 h-4" />
+            <DoorOpen className="w-4 h-4 [@media(max-height:500px)]:w-3.5 [@media(max-height:500px)]:h-3.5" />
             <span>
               {telemetry.playerOnFoot
                 ? telemetry.nearCar
@@ -244,16 +244,16 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
             type="button"
             onClick={onResetCar}
             title="Reset Vehicle Position (X)"
-            className="min-h-[40px] min-w-[40px] px-2 rounded-xl bg-slate-950/85 border border-white/15 text-slate-200 text-xs font-medium flex items-center justify-center active:bg-slate-800"
+            className="min-h-[40px] min-w-[40px] [@media(max-height:500px)]:min-h-[34px] [@media(max-height:500px)]:min-w-[34px] px-2 [@media(max-height:500px)]:px-1.5 rounded-xl bg-slate-950/85 border border-white/15 text-slate-200 text-xs font-medium flex items-center justify-center active:bg-slate-800"
           >
-            <RotateCcw className="w-4 h-4" />
+            <RotateCcw className="w-4 h-4 [@media(max-height:500px)]:w-3.5 [@media(max-height:500px)]:h-3.5" />
           </button>
         </div>
 
         {/* Center Digital Instrument Cluster */}
         <div className="order-3 sm:order-2 w-full sm:w-auto flex justify-center">
-          <div className="bg-slate-950/90 border border-white/15 rounded-2xl px-3 py-1.5 flex flex-col gap-1 min-w-[230px] sm:min-w-[290px] md:min-w-[340px]">
-            <div className="flex items-center justify-between gap-3">
+          <div className="bg-slate-950/90 border border-white/15 rounded-2xl px-3 py-1.5 [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:py-1 [@media(max-height:500px)]:rounded-xl flex flex-col gap-1 [@media(max-height:500px)]:gap-0.5 min-w-[230px] sm:min-w-[270px] [@media(max-height:500px)]:min-w-[196px] md:min-w-[320px]">
+            <div className="flex items-center justify-between gap-3 [@media(max-height:500px)]:gap-2">
               {/* Left Signal Indicator */}
               <span
                 className={`text-xs font-bold ${
@@ -267,19 +267,19 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
 
               {/* Speedometer */}
               <div className="flex items-baseline gap-1">
-                <span className="font-display font-bold text-xl sm:text-2xl md:text-3xl text-white font-telemetry leading-none">
+                <span className="font-display font-bold text-xl sm:text-2xl [@media(max-height:500px)]:text-lg md:text-3xl text-white font-telemetry leading-none">
                   {Math.round(telemetry.speedKmh)}
                 </span>
                 <span className="text-[10px] font-semibold text-slate-400">km/h</span>
               </div>
 
               {/* Active Gear */}
-              <div className="px-2 py-0.5 rounded-lg bg-slate-900 border border-white/10 font-display font-bold text-base sm:text-lg text-sky-400 leading-tight">
+              <div className="px-2 py-0.5 [@media(max-height:500px)]:px-1.5 rounded-lg bg-slate-900 border border-white/10 font-display font-bold text-base sm:text-lg [@media(max-height:500px)]:text-sm text-sky-400 leading-tight">
                 {telemetry.gear}
               </div>
 
               {/* RPM Numeric */}
-              <div className="hidden sm:flex items-baseline gap-1">
+              <div className="hidden sm:flex [@media(max-height:500px)]:hidden md:flex items-baseline gap-1">
                 <span
                   className={`font-telemetry text-sm font-bold ${
                     redline ? 'text-rose-400' : 'text-slate-200'
@@ -367,9 +367,9 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
         {/* Right Utility & Menu Cluster */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto order-2 sm:order-3 flex items-center gap-1.5"
+          className="pointer-events-auto order-2 sm:order-3 flex items-center gap-1.5 [@media(max-height:500px)]:gap-1"
         >
-          <div className="hidden md:flex items-center text-xs font-telemetry text-slate-200 bg-slate-950/85 border border-white/15 rounded-xl px-2.5 min-h-[40px]">
+          <div className="hidden md:flex [@media(max-height:500px)]:hidden lg:flex items-center text-xs font-telemetry text-slate-200 bg-slate-950/85 border border-white/15 rounded-xl px-2.5 min-h-[40px]">
             {formatClock(telemetry.timeOfDayHours)}
           </div>
           <button
@@ -377,13 +377,13 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
             onClick={onOpenSoundImporter}
             aria-label="Import Engine Sound"
             title={hasCustomSound ? 'Manage Custom Engine Sound' : 'Import Engine Sound'}
-            className={`min-h-[40px] px-2.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 active:bg-slate-800 whitespace-nowrap shrink-0 ${
+            className={`min-h-[40px] [@media(max-height:500px)]:min-h-[34px] px-2.5 [@media(max-height:500px)]:px-2 rounded-xl border text-xs font-medium flex items-center gap-1.5 active:bg-slate-800 whitespace-nowrap shrink-0 ${
               hasCustomSound
                 ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
                 : 'bg-slate-950/85 border-white/15 text-slate-100'
             }`}
           >
-            <AudioLines className="w-4 h-4 text-amber-400" />
+            <AudioLines className="w-4 h-4 [@media(max-height:500px)]:w-3.5 [@media(max-height:500px)]:h-3.5 text-amber-400" />
             <span className="hidden lg:inline">
               {hasCustomSound ? 'Engine Audio' : 'Import Sound'}
             </span>
@@ -393,32 +393,32 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
             onClick={onOpenImporter}
             aria-label="Import 3D Vehicle Model"
             title="Import 3D Vehicle Model"
-            className={`min-h-[40px] px-2.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 active:bg-slate-800 whitespace-nowrap shrink-0 ${
+            className={`min-h-[40px] [@media(max-height:500px)]:min-h-[34px] px-2.5 [@media(max-height:500px)]:px-2 rounded-xl border text-xs font-medium flex items-center gap-1.5 active:bg-slate-800 whitespace-nowrap shrink-0 ${
               hasCustomVehicle
                 ? 'bg-sky-500/20 border-sky-400/50 text-sky-300'
                 : 'bg-slate-950/85 border-white/15 text-slate-100'
             }`}
           >
-            <CarFront className="w-4 h-4 text-sky-400" />
-            <span className="hidden md:inline">3D Car</span>
+            <CarFront className="w-4 h-4 [@media(max-height:500px)]:w-3.5 [@media(max-height:500px)]:h-3.5 text-sky-400" />
+            <span className="hidden lg:inline">3D Car</span>
           </button>
           <button
             type="button"
             onClick={onToggleZenMode}
             aria-label="Minimal View"
-            title="Minimal View (Hide HUD)"
-            className="min-h-[40px] min-w-[40px] rounded-xl bg-slate-950/85 border border-white/15 text-slate-200 flex items-center justify-center active:bg-slate-800 shrink-0"
+            title="Minimal View (Z)"
+            className="min-h-[40px] min-w-[40px] [@media(max-height:500px)]:min-h-[34px] [@media(max-height:500px)]:min-w-[34px] rounded-xl bg-slate-950/85 border border-white/15 text-slate-200 flex items-center justify-center active:bg-slate-800 shrink-0"
           >
-            <EyeOff className="w-4 h-4" />
+            <EyeOff className="w-4 h-4 [@media(max-height:500px)]:w-3.5 [@media(max-height:500px)]:h-3.5" />
           </button>
           <button
             type="button"
             onClick={onOpenSettings}
             aria-label="Pause and Settings"
-            className="min-h-[40px] px-2.5 sm:px-3 rounded-xl bg-slate-950/85 border border-white/15 text-slate-100 text-xs font-medium flex items-center gap-1.5 active:bg-slate-800 whitespace-nowrap shrink-0"
+            className="min-h-[40px] [@media(max-height:500px)]:min-h-[34px] px-2.5 sm:px-3 [@media(max-height:500px)]:px-2 rounded-xl bg-slate-950/85 border border-white/15 text-slate-100 text-xs font-medium flex items-center gap-1.5 active:bg-slate-800 whitespace-nowrap shrink-0"
           >
-            <Pause className="w-4 h-4" />
-            <span className="hidden sm:inline">Menu</span>
+            <Pause className="w-4 h-4 [@media(max-height:500px)]:w-3.5 [@media(max-height:500px)]:h-3.5" />
+            <span className="hidden sm:inline [@media(max-height:500px)]:hidden md:inline">Menu</span>
           </button>
         </div>
       </div>
@@ -430,17 +430,17 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
         </div>
       )}
 
-      {/* Left Mid-Lower Quick Vehicle Switches (Turn Signals, Headlights, Horn) */}
+      {/* Left Quick Vehicle Switches: above wheel in portrait, beside wheel in phone landscape */}
       {!telemetry.playerOnFoot && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto fixed left-2.5 sm:left-4 bottom-48 sm:bottom-52 flex items-center gap-1.5 z-20"
+          className="pointer-events-auto fixed left-2.5 sm:left-4 bottom-48 sm:bottom-52 [@media(max-height:500px)]:left-[max(8.5rem,calc(env(safe-area-inset-left)+8rem))] [@media(max-height:500px)]:bottom-2.5 flex items-center gap-1.5 [@media(max-height:500px)]:gap-1 z-20"
         >
           <button
             type="button"
             onClick={onToggleLeftSignal}
             aria-label="Left Turn Signal"
-            className={`min-h-[42px] min-w-[42px] rounded-xl border flex items-center justify-center ${
+            className={`min-h-[42px] min-w-[42px] [@media(max-height:500px)]:min-h-[36px] [@media(max-height:500px)]:min-w-[36px] rounded-xl border flex items-center justify-center ${
               telemetry.leftSignal
                 ? 'bg-amber-500 text-slate-950 border-amber-300'
                 : 'bg-slate-950/85 text-slate-200 border-white/15 active:bg-slate-800'
@@ -453,7 +453,7 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
             type="button"
             onClick={onToggleRightSignal}
             aria-label="Right Turn Signal"
-            className={`min-h-[42px] min-w-[42px] rounded-xl border flex items-center justify-center ${
+            className={`min-h-[42px] min-w-[42px] [@media(max-height:500px)]:min-h-[36px] [@media(max-height:500px)]:min-w-[36px] rounded-xl border flex items-center justify-center ${
               telemetry.rightSignal
                 ? 'bg-amber-500 text-slate-950 border-amber-300'
                 : 'bg-slate-950/85 text-slate-200 border-white/15 active:bg-slate-800'
@@ -466,7 +466,7 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
             type="button"
             onClick={onCycleHeadlights}
             aria-label="Headlights"
-            className={`min-h-[42px] px-2.5 rounded-xl border text-xs font-medium flex items-center gap-1 ${
+            className={`min-h-[42px] [@media(max-height:500px)]:min-h-[36px] px-2.5 [@media(max-height:500px)]:px-2 rounded-xl border text-xs [@media(max-height:500px)]:text-[11px] font-medium flex items-center gap-1 ${
               telemetry.headlights === 'high'
                 ? 'bg-sky-500 text-slate-950 border-sky-300'
                 : telemetry.headlights === 'low'
@@ -474,7 +474,7 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
                 : 'bg-slate-950/85 text-slate-200 border-white/15 active:bg-slate-800'
             }`}
           >
-            <Lightbulb className="w-4 h-4" />
+            <Lightbulb className="w-4 h-4 [@media(max-height:500px)]:w-3.5 [@media(max-height:500px)]:h-3.5" />
             <span className="uppercase">{telemetry.headlights}</span>
           </button>
 
@@ -491,9 +491,9 @@ export const DashboardHUD: React.FC<DashboardHUDProps> = ({
             onPointerCancel={() => onHornChange(false)}
             onPointerLeave={() => onHornChange(false)}
             aria-label="Horn"
-            className="min-h-[42px] min-w-[42px] rounded-xl bg-slate-950/85 border border-white/15 text-slate-200 flex items-center justify-center active:bg-amber-500 active:text-slate-950"
+            className="min-h-[42px] min-w-[42px] [@media(max-height:500px)]:min-h-[36px] [@media(max-height:500px)]:min-w-[36px] rounded-xl bg-slate-950/85 border border-white/15 text-slate-200 flex items-center justify-center active:bg-amber-500 active:text-slate-950"
           >
-            <Volume2 className="w-4 h-4" />
+            <Volume2 className="w-4 h-4 [@media(max-height:500px)]:w-3.5 [@media(max-height:500px)]:h-3.5" />
           </button>
         </div>
       )}

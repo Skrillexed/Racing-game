@@ -74,9 +74,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4 [@media(max-height:500px)]:p-2.5 overflow-y-auto"
     >
-      <div className="w-full max-w-lg bg-slate-900 border border-white/15 rounded-2xl p-5 flex flex-col gap-5 text-slate-100 max-h-[90vh] overflow-y-auto">
+      <div className="w-full max-w-lg bg-slate-900 border border-white/15 rounded-2xl p-5 [@media(max-height:500px)]:p-3.5 flex flex-col gap-5 [@media(max-height:500px)]:gap-3.5 text-slate-100 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between border-b border-white/10 pb-3">
           <div>
             <h2 className="font-display font-bold text-xl text-white">
@@ -279,8 +279,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
-        {/* Audio, Traffic & GPS Radar */}
-        <div className="grid grid-cols-3 gap-2">
+        {/* Audio, Traffic, GPS Radar & Mouse Steering */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <button
             type="button"
             onClick={() =>
@@ -324,6 +324,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }`}
           >
             GPS: {settings.showMinimap !== false ? 'On' : 'Off'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              onChangeSettings({
+                ...settings,
+                mouseSteering: !settings.mouseSteering,
+              })
+            }
+            className={`min-h-[42px] rounded-xl text-xs font-semibold border ${
+              settings.mouseSteering
+                ? 'bg-amber-500 text-slate-950 border-amber-300'
+                : 'bg-slate-800 text-slate-300 border-white/10'
+            }`}
+          >
+            Mouse Steer: {settings.mouseSteering ? 'On' : 'Off'}
           </button>
         </div>
 
@@ -412,17 +429,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Controls Reference */}
-        <div className="bg-slate-950/70 border border-white/10 rounded-xl p-3 text-[11px] text-slate-300 leading-relaxed">
-          <div className="font-semibold text-slate-100 mb-1">
-            Quick Start & Keyboard Controls
+        <div className="bg-slate-950/70 border border-white/10 rounded-xl p-3 text-[11px] text-slate-300 leading-relaxed space-y-1">
+          <div className="font-semibold text-slate-100">
+            Keyboard & Mouse Controls
           </div>
           <p>
             1. Press <span className="text-emerald-400 font-semibold">START</span> (or <kbd className="px-1 bg-slate-800 rounded">I</kbd>) to ignite engine.
-            2. Hold <span className="text-emerald-400 font-semibold">CLUTCH</span> (<kbd className="px-1 bg-slate-800 rounded">Shift</kbd>) and select <span className="text-sky-400 font-semibold">1</span> (<kbd className="px-1 bg-slate-800 rounded">1-6, R, N, P</kbd>).
-            3. Release Clutch gradually while pressing <span className="text-amber-400 font-semibold">GAS</span> (<kbd className="px-1 bg-slate-800 rounded">W/↑</kbd>).
+            2. Hold <span className="text-emerald-400 font-semibold">CLUTCH</span> (<kbd className="px-1 bg-slate-800 rounded">Shift</kbd>) and pick <kbd className="px-1 bg-slate-800 rounded">1-6</kbd> / <kbd className="px-1 bg-slate-800 rounded">Numpad</kbd> / <kbd className="px-1 bg-slate-800 rounded">E/Q</kbd>.
+            3. Release Clutch smoothly with <span className="text-amber-400 font-semibold">GAS</span> (<kbd className="px-1 bg-slate-800 rounded">W/↑</kbd>).
           </p>
-          <p className="mt-1 text-slate-400">
-            Steer: <kbd className="px-1 bg-slate-800 rounded">A/D</kbd> · Brake: <kbd className="px-1 bg-slate-800 rounded">S/↓</kbd> · Handbrake: <kbd className="px-1 bg-slate-800 rounded">Space</kbd> · Exit/Enter Car: <kbd className="px-1 bg-slate-800 rounded">F</kbd> · Camera: <kbd className="px-1 bg-slate-800 rounded">C</kbd> · Lights: <kbd className="px-1 bg-slate-800 rounded">L</kbd> · Reset: <kbd className="px-1 bg-slate-800 rounded">X</kbd>
+          <p className="text-slate-400">
+            Drive: <kbd className="px-1 bg-slate-800 rounded">A/D</kbd> Steer · <kbd className="px-1 bg-slate-800 rounded">S/↓</kbd> Brake · <kbd className="px-1 bg-slate-800 rounded">Space</kbd> Handbrake/Drift · <kbd className="px-1 bg-slate-800 rounded">P/R/N</kbd> Gears · <kbd className="px-1 bg-slate-800 rounded">[ / ]</kbd> Signals · <kbd className="px-1 bg-slate-800 rounded">L</kbd> Lights · <kbd className="px-1 bg-slate-800 rounded">H</kbd> Horn
+          </p>
+          <p className="text-slate-400">
+            Mouse & View: Drag viewport to orbit/peek · Scroll wheel to zoom · <kbd className="px-1 bg-slate-800 rounded">M</kbd> Toggle Mouse Steer (Cursor steer, Left-Click Gas, Right-Click Brake, Middle Handbrake) · <kbd className="px-1 bg-slate-800 rounded">C</kbd> Camera · <kbd className="px-1 bg-slate-800 rounded">Z</kbd> Minimal HUD · <kbd className="px-1 bg-slate-800 rounded">F</kbd> Exit/Enter Car (<kbd className="px-1 bg-slate-800 rounded">WASD</kbd> + <kbd className="px-1 bg-slate-800 rounded">Q/E</kbd> look) · <kbd className="px-1 bg-slate-800 rounded">X</kbd> Reset
           </p>
         </div>
       </div>

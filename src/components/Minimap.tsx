@@ -158,13 +158,13 @@ export const Minimap: React.FC<MinimapProps> = ({ getRadarState, visible }) => {
     return (
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="pointer-events-auto fixed left-2.5 sm:left-4 top-[130px] sm:top-[62px] z-20"
+        className="pointer-events-auto fixed left-[max(0.625rem,env(safe-area-inset-left))] sm:left-[max(1rem,env(safe-area-inset-left))] top-[130px] sm:top-[62px] [@media(max-height:500px)]:top-[54px] z-20"
       >
         <button
           type="button"
           onClick={() => setCollapsed(false)}
           aria-label="Show GPS Radar"
-          className="min-h-[38px] px-2.5 rounded-xl bg-slate-950/88 border border-white/15 text-slate-100 text-xs font-medium flex items-center gap-1.5 active:bg-slate-800"
+          className="min-h-[38px] [@media(max-height:500px)]:min-h-[32px] px-2.5 rounded-xl bg-slate-950/88 border border-white/15 text-slate-100 text-xs font-medium flex items-center gap-1.5 active:bg-slate-800"
         >
           <Compass className="w-4 h-4 text-sky-400" />
           <span>Map</span>
@@ -176,7 +176,7 @@ export const Minimap: React.FC<MinimapProps> = ({ getRadarState, visible }) => {
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="pointer-events-auto fixed left-2.5 sm:left-4 top-[130px] sm:top-[62px] [@media(max-height:430px)]:scale-90 origin-top-left z-20 flex flex-col items-start gap-1"
+      className="pointer-events-auto fixed left-[max(0.625rem,env(safe-area-inset-left))] sm:left-[max(1rem,env(safe-area-inset-left))] top-[130px] sm:top-[62px] [@media(max-height:500px)]:top-[54px] [@media(max-height:500px)]:scale-[0.76] origin-top-left z-20 flex flex-col items-start gap-1"
     >
       <div className="relative rounded-full p-1 bg-slate-950/90 border border-white/15 shadow-lg">
         <canvas

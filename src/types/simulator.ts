@@ -69,6 +69,7 @@ export interface SimSettings {
   showKeyboardHints: boolean;
   carColor?: string;
   showMinimap?: boolean;
+  mouseSteering?: boolean;
 }
 
 export interface SavedProgress {

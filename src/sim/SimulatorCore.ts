@@ -138,6 +138,13 @@ export class SimulatorCore {
   private freeYaw = 0.6;
   private freePitch = 0.28;
   private freeDist = 7.5;
+  private chaseYawOffset = 0;
+  private chasePitchOffset = 0;
+  private chaseDistScale = 1.0;
+  private chaseOrbitHoldTimer = 0;
+  private cockpitYawOffset = 0;
+  private cockpitPitchOffset = 0;
+  private cockpitLookHoldTimer = 0;
 
   // GPU Post-Processing (Bloom for lights & sky sun glow)
   private composer: EffectComposer | null = null;
@@ -489,6 +496,34 @@ export class SimulatorCore {
       this.charCamPitch = THREE.MathUtils.clamp(this.charCamPitch + deltaY * 0.0055, -0.15, 0.95);
       return;
     }
+    if (this.cameraMode === 'chase') {
+      this.chaseYawOffset = THREE.MathUtils.clamp(
+        this.chaseYawOffset - deltaX * 0.0065,
+        -Math.PI * 0.95,
+        Math.PI * 0.95
+      );
+      this.chasePitchOffset = THREE.MathUtils.clamp(
+        this.chasePitchOffset + deltaY * 0.005,
+        -0.18,
+        0.75
+      );
+      this.chaseOrbitHoldTimer = 0.85;
+      return;
+    }
+    if (this.cameraMode === 'cockpit') {
+      this.cockpitYawOffset = THREE.MathUtils.clamp(
+        this.cockpitYawOffset - deltaX * 0.005,
+        -1.25,
+        1.25
+      );
+      this.cockpitPitchOffset = THREE.MathUtils.clamp(
+        this.cockpitPitchOffset - deltaY * 0.004,
+        -0.38,
+        0.42
+      );
+      this.cockpitLookHoldTimer = 0.85;
+      return;
+    }
     this.freeYaw -= deltaX * 0.007;
     this.freePitch = THREE.MathUtils.clamp(this.freePitch + deltaY * 0.006, 0.06, 1.15);
   }
@@ -496,6 +531,10 @@ export class SimulatorCore {
   public zoomFreeLook(delta: number): void {
     if (this.playerOnFoot) {
       this.charCamDist = THREE.MathUtils.clamp(this.charCamDist + delta * 0.006, 2.2, 7.5);
+      return;
+    }
+    if (this.cameraMode === 'chase') {
+      this.chaseDistScale = THREE.MathUtils.clamp(this.chaseDistScale + delta * 0.0012, 0.72, 1.75);
       return;
     }
     this.freeDist = THREE.MathUtils.clamp(this.freeDist + delta * 0.01, 4.2, 18.0);
@@ -1146,11 +1185,24 @@ export class SimulatorCore {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 5.5, dt);
       this.camera.updateProjectionMatrix();
 
-      const backDist = 6.3 + Math.min(1.5, (t.speedKmh / 150) * 1.5);
-      _vDesiredCamPos
-        .copy(_vCarPos)
-        .addScaledVector(_vForward, -backDist)
-        .add(_vUpOffset);
+      if (this.chaseOrbitHoldTimer > 0) {
+        this.chaseOrbitHoldTimer = Math.max(0, this.chaseOrbitHoldTimer - dt);
+      } else {
+        this.chaseYawOffset = THREE.MathUtils.damp(this.chaseYawOffset, 0, 3.2, dt);
+        this.chasePitchOffset = THREE.MathUtils.damp(this.chasePitchOffset, 0, 3.2, dt);
+      }
+
+      const backDist = (6.3 + Math.min(1.5, (t.speedKmh / 150) * 1.5)) * this.chaseDistScale;
+      const carHeading = Math.atan2(_vForward.x, _vForward.z) + this.chaseYawOffset;
+      const camDirX = Math.sin(carHeading);
+      const camDirZ = Math.cos(carHeading);
+      const pitchRaise = Math.sin(this.chasePitchOffset) * backDist * 0.55;
+
+      _vDesiredCamPos.set(
+        _vCarPos.x - camDirX * backDist,
+        _vCarPos.y + _vUpOffset.y + pitchRaise,
+        _vCarPos.z - camDirZ * backDist
+      );
 
       // Keep camera above terrain
       const groundH = getTerrainHeight(_vDesiredCamPos.x, _vDesiredCamPos.z);
@@ -1158,15 +1210,26 @@ export class SimulatorCore {
         _vDesiredCamPos.y = groundH + 1.1;
       }
 
-      _vLookAt.copy(_vCarPos).addScaledVector(_vForward, 3.3).add(_vLookOffset);
+      _vLookAt.set(
+        _vCarPos.x + _vForward.x * 3.3 * (1 - Math.min(0.85, Math.abs(this.chaseYawOffset) / Math.PI)),
+        _vCarPos.y + _vLookOffset.y,
+        _vCarPos.z + _vForward.z * 3.3 * (1 - Math.min(0.85, Math.abs(this.chaseYawOffset) / Math.PI))
+      );
 
-      const k = 1 - Math.exp(-9.5 * dt);
+      const k = 1 - Math.exp(-10.5 * dt);
       this.smoothCamPos.lerp(_vDesiredCamPos, k);
       this.smoothLookAt.lerp(_vLookAt, 1 - Math.exp(-13 * dt));
 
       this.camera.position.copy(this.smoothCamPos);
       this.camera.lookAt(this.smoothLookAt);
     } else if (this.cameraMode === 'cockpit') {
+      if (this.cockpitLookHoldTimer > 0) {
+        this.cockpitLookHoldTimer = Math.max(0, this.cockpitLookHoldTimer - dt);
+      } else {
+        this.cockpitYawOffset = THREE.MathUtils.damp(this.cockpitYawOffset, 0, 4.5, dt);
+        this.cockpitPitchOffset = THREE.MathUtils.damp(this.cockpitPitchOffset, 0, 4.5, dt);
+      }
+
       // Exact world transform of driver's head mount
       this.carRig.root.updateMatrixWorld(true);
       this.carRig.cockpitHeadMount.getWorldPosition(_vDesiredCamPos);
@@ -1175,7 +1238,14 @@ export class SimulatorCore {
       _vRightVec.set(-1, 0, 0).applyQuaternion(_qCarRot);
       _vDesiredCamPos.addScaledVector(_vRightVec, swayX);
 
-      _vLocalLook.set(0, -0.05, 1).applyQuaternion(_qCarRot);
+      _vLocalLook
+        .set(
+          Math.sin(this.cockpitYawOffset),
+          -0.05 + Math.sin(this.cockpitPitchOffset),
+          Math.cos(this.cockpitYawOffset)
+        )
+        .normalize()
+        .applyQuaternion(_qCarRot);
       _vLookAt.copy(_vDesiredCamPos).addScaledVector(_vLocalLook, 12);
 
       this.camera.position.copy(_vDesiredCamPos);

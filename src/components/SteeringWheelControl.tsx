@@ -63,7 +63,7 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
   };
 
   return (
-    <div className="flex flex-col items-center gap-1.5 select-none touch-none">
+    <div className="flex flex-col items-center gap-1.5 [@media(max-height:500px)]:gap-1 select-none touch-none">
       <div
         ref={wheelRef}
         onPointerDown={handlePointerDown}
@@ -75,7 +75,7 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
         aria-valuemin={-450}
         aria-valuemax={450}
         aria-valuenow={Math.round(steeringWheelDeg)}
-        className="relative w-36 h-36 sm:w-40 sm:h-40 rounded-full flex items-center justify-center cursor-grab active:cursor-grabbing touch-none"
+        className="relative w-36 h-36 sm:w-40 sm:h-40 [@media(max-height:500px)]:w-[112px] [@media(max-height:500px)]:h-[112px] rounded-full flex items-center justify-center cursor-grab active:cursor-grabbing touch-none"
       >
         {/* Outer subtle touch halo */}
         <div className="absolute inset-0 rounded-full bg-slate-950/55 border border-white/15" />

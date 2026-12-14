@@ -217,7 +217,7 @@ export const PedalCluster: React.FC<PedalClusterProps> = ({
   };
 
   return (
-    <div className="flex flex-col items-end gap-2 touch-none select-none">
+    <div className="flex flex-col items-end gap-2 [@media(max-height:500px)]:gap-1.5 touch-none select-none">
       {/* Handbrake: Hold-to-Drift when moving, Tap-to-Park when stopped */}
       <button
         type="button"
@@ -252,7 +252,7 @@ export const PedalCluster: React.FC<PedalClusterProps> = ({
           if (hbPtrId.current !== e.pointerId) return;
           releaseHandbrakeHold();
         }}
-        className={`min-h-[42px] px-4 rounded-xl font-display font-bold text-xs tracking-wide border transition-colors touch-none ${
+        className={`min-h-[42px] [@media(max-height:500px)]:min-h-[32px] px-4 [@media(max-height:500px)]:px-2.5 rounded-xl font-display font-bold text-xs [@media(max-height:500px)]:text-[11px] tracking-wide border transition-colors touch-none ${
           handbrake
             ? 'bg-rose-600 text-white border-rose-300'
             : 'bg-slate-950/85 text-slate-200 border-white/15 active:bg-slate-800'
@@ -266,13 +266,13 @@ export const PedalCluster: React.FC<PedalClusterProps> = ({
       </button>
 
       {/* 3-Pedal Layout: Clutch | Brake | Gas */}
-      <div className="flex items-end gap-3">
+      <div className="flex items-end gap-3 [@media(max-height:500px)]:gap-1.5">
         <TouchPedal
           label="CLUTCH"
           value={clutch}
           accent="emerald"
-          widthClass="w-16 sm:w-18"
-          heightClass="h-28 sm:h-32"
+          widthClass="w-16 sm:w-18 [@media(max-height:500px)]:w-[52px]"
+          heightClass="h-28 sm:h-32 [@media(max-height:500px)]:h-[84px]"
           showBiteZone
           inputMode="slider"
           onChange={onClutch}
@@ -281,8 +281,8 @@ export const PedalCluster: React.FC<PedalClusterProps> = ({
           label="BRAKE"
           value={brake}
           accent="rose"
-          widthClass="w-[72px] sm:w-20"
-          heightClass="h-32 sm:h-36"
+          widthClass="w-[72px] sm:w-20 [@media(max-height:500px)]:w-[58px]"
+          heightClass="h-32 sm:h-36 [@media(max-height:500px)]:h-[96px]"
           inputMode="brake"
           onChange={onBrake}
         />
@@ -290,8 +290,8 @@ export const PedalCluster: React.FC<PedalClusterProps> = ({
           label="GAS"
           value={throttle}
           accent="amber"
-          widthClass="w-16 sm:w-20"
-          heightClass="h-36 sm:h-40"
+          widthClass="w-16 sm:w-20 [@media(max-height:500px)]:w-[56px]"
+          heightClass="h-36 sm:h-40 [@media(max-height:500px)]:h-[108px]"
           inputMode="slider"
           onChange={onThrottle}
         />
